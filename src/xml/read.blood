@@ -119,6 +119,9 @@ pub fn read(src: [u8], input: [u8], base: u32, p: Prefs, mut t: uq.yaml.Tree) ->
     let r: Reader = Reader {
         scan: Scanner.new(base, p.strict), keys, spaces: Spaces.new(), visible: uq.CharSet.unpack(""),
     }
+    // the same as `Tree.expect`
+    r.elems.reserve(std.num.min(input.len / 16, 1 << 24))
+    r.groups.reserve(std.num.min(input.len / 16, 1 << 24))
     r.open.push(Open { elem: 0, label: Label {} })
     let charset: Option<uq.yaml.Text> = r.tokens(src, input, p, mut t)?
     let rest: std.bytes.Bytes = std.bytes.Bytes.new()

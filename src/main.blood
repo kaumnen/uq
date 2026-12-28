@@ -122,6 +122,8 @@ priv fn print_late(mut w: Work, o: Opts) needs { World, Posix } fails { Bad, Uns
 }
 
 priv fn print_all(mut w: Work, r: Ctx, o: Opts) needs { World, Posix } fails { Bad, Unsupported } {
+    // the same as `Tree.expect`
+    if w.p.out.len() == 0 { w.p.out.reserve(std.num.min(w.e.src.len() * 2, 1 << 30)) }
     for i in 0..r.len {
         let id: u32 = w.e.pool[r.at + i]
         if o.split == "" { w.p.node(mut w.e, id, o)?; continue }
@@ -175,6 +177,7 @@ priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
     let end: u64 = w.e.src.len()
     if index == 0 { w.first = end }
     if end >= 1 << 31 { fail Unsupported { what: "input over 2 GB" } }
+    w.e.t.expect(end - from)
     let b: [u8] = w.e.src.view_range(from, end)
     let all: yaml.Text = yaml.Text { at: from.to_u32(), len: (end - from).to_u32() }
     let is_yaml: bool = o.input == Format.Yaml
@@ -353,6 +356,7 @@ priv fn by_spans(mut w: Work, id: u32) -> Option<std.bytes.Bytes> needs { World 
 /// The root of a TOML file, an empty map when it has no keys.
 priv fn read_toml(mut e: Eval, b: [u8]) -> u32 needs { World } fails { Bad, Unsupported } {
     e.src = b.to_vec()
+    e.t.expect(b.len)
     let r: toml.Reader = toml.Reader.new(0)
     r.next(mut e)? ?? e.t.add(yaml.Node { kind: .Map, tag: yaml.TAG_MAP })
 }
@@ -362,6 +366,7 @@ priv fn read_back(b: [u8], o: Opts) -> Option<(keep.Sum, std.bytes.Bytes)> needs
     let e: Eval = Eval.new()
     e.opts = o.clone()
     e.src = b.to_vec()
+    e.t.expect(b.len)
     let p: Printer = Printer.new()
     let sum: keep.Sum = keep.Sum.new()
     try {

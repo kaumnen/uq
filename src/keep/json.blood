@@ -96,6 +96,7 @@ pub fn Keep.finish_json(mut k: Keep, s: [u8]) -> Option<std.bytes.Bytes> {
 pub fn Keep.is_right_json(mut k: Keep, b: [u8]) -> bool {
     let r: uq.json.Reader = uq.json.Reader.new(0)
     let t: uq.yaml.Tree = uq.yaml.Tree.new()
+    t.expect(b.len)
     let none: uq.yaml.Size = t.size()
     let docs: u64 = 0
     let notes: u64 = 0
