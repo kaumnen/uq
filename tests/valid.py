@@ -78,7 +78,7 @@ def terraform():
     path = os.path.join(fetch.CACHE, f"terraform-{TERRAFORM}")
     if not os.path.exists(path):
         url = f"https://releases.hashicorp.com/terraform/{TERRAFORM}/terraform_{TERRAFORM}_{system}.zip"
-        data = urllib.request.urlopen(url, timeout=120).read()
+        data = fetch.get(url)
         if hashlib.sha256(data).hexdigest() != SHA256[system]:
             sys.exit(f"{url}: wrong checksum")
         os.makedirs(fetch.CACHE, exist_ok=True)

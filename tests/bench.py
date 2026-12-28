@@ -2,7 +2,7 @@
 """Time a binary and similar tools on 11 MB of yaml: bench.py BINARY
 
 Downloads the tools into .cache, prints times for chart.py, memory and sizes."""
-import hashlib, io, json, os, platform, subprocess, sys, tarfile, tempfile, time, urllib.request, zipfile
+import hashlib, io, json, os, platform, subprocess, sys, tarfile, tempfile, time, zipfile
 
 import fetch
 
@@ -63,7 +63,7 @@ TASKS = {
 def download(name, url, sha):
     path = os.path.join(DIR, f"{name}-{sha[:12]}")
     if not os.path.exists(path):
-        data = urllib.request.urlopen(url, timeout=60).read()
+        data = fetch.get(url)
         got = hashlib.sha256(data).hexdigest()
         if got != sha:
             sys.exit(f"{url}: checksum is {got}, expected {sha}")

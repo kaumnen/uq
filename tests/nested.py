@@ -3,9 +3,9 @@
 
 The official tests, then random files, right ones and broken ones. The small reader below has to find the same data in them as
 uq. Also in what uq prints, in what it makes of JSON and in files after `-i`, where all other lines have to stay."""
-import base64, collections, hashlib, json, os, random, re, sys, tempfile, time, urllib.request
+import base64, collections, hashlib, json, os, random, re, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
-from fetch import CACHE
+from fetch import CACHE, get
 from keep import run
 
 TESTS = "https://raw.githubusercontent.com/KenKundert/nestedtext_tests/76222ccdaa4dbcd2a00b0801a343bbec61f0df09/tests.json"
@@ -392,7 +392,7 @@ lost, tried = [0], [0]
 def official(uq):
     path = os.path.join(CACHE, "nestedtext-tests.json")
     if not os.path.exists(path):
-        found = urllib.request.urlopen(TESTS, timeout=60).read()
+        found = get(TESTS)
         if hashlib.sha256(found).hexdigest() != SHA256:
             sys.exit(f"{TESTS}: wrong checksum")
         os.makedirs(CACHE, exist_ok=True)

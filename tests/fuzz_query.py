@@ -611,9 +611,9 @@ SPLIT_MERGE = re.compile(r"split_?doc", re.I)
 # with two documents in `ea` `[1]` is `[1, 1]` in yq, and `1 as $x` runs twice
 FIXED_LIST = re.compile(r"\[(?:[-+*/%\s,(){}:\[\]\d$]|(?<=\d)\.\d|\b(?:true|false|null|(?:str)?env|[A-Z_]+)\b|(?<=\$)\w+)+\]|(?:\d|\btrue|\bfalse|\bnull|\$\w+)\)*\s*as\s*\$")
 
-# a key that is there twice stays as it is in uq, yq writes the last one twice
+# a key that is there twice stays as it is in uq, yq writes the last one twice. All lists and maps are the same key for it
 SORT_KEYS = re.compile(r"sort_?keys", re.I)
-KEY_TWICE = '[.. | select(kind == "map") | keys | length != (map(((select(kind == "alias") | alias) // .) | . tag = "!!str") | unique | length)] | any'
+KEY_TWICE = '[.. | select(kind == "map") | keys | length != (map(((select(kind == "alias") | alias) // (select(kind == "seq" or kind == "map") | tag | sub(".*", "")) // .) | . tag = "!!str") | unique | length)] | any'
 
 
 def has_key_twice(uq, text, source="yaml"):

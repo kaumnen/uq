@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Download the pinned yq release into .cache."""
-import hashlib, os, platform, sys, urllib.request
+import hashlib, os, platform, sys, time, urllib.request
 
 VERSION = "4.55.1"
 SHA256 = {
@@ -12,13 +12,24 @@ SHA256 = {
 CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".cache")
 
 
+def get(url):
+    """GitHub is busy at times"""
+    for wait in (2, 5, 15, 30, 0):
+        try:
+            return urllib.request.urlopen(url, timeout=60).read()
+        except OSError:
+            if not wait:
+                raise
+            time.sleep(wait)
+
+
 def yq():
     arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "AMD64": "amd64.exe"}[platform.machine()]
     name = f"{platform.system().lower()}_{arch}"
     path = os.path.join(CACHE, f"yq-{VERSION}{'.exe' if os.name == 'nt' else ''}")
     if not os.path.exists(path):
         url = f"https://github.com/mikefarah/yq/releases/download/v{VERSION}/yq_{name}"
-        data = urllib.request.urlopen(url, timeout=60).read()
+        data = get(url)
         got = hashlib.sha256(data).hexdigest()
         if got != SHA256[name]:
             sys.exit(f"yq_{name}: checksum is {got}, expected {SHA256[name]}")
