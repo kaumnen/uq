@@ -75,7 +75,7 @@ priv fn Eval.order(mut e: Eval, c: Ctx, l: u32, r: u32) -> i32 needs { World } f
         fail Unsupported { what: "sorting these numbers" }
     }
     if (a == yaml.TAG_INT || a == yaml.TAG_FLOAT) && (b == yaml.TAG_INT || b == yaml.TAG_FLOAT) {
-        if go_parse_float(e.value(l)) is .Some(x) { if go_parse_float(e.value(r)) is .Some(y) {
+        if read_float(e.value(l)) is .Some(x) { if read_float(e.value(r)) is .Some(y) {
             return if x == y { 0 } else if x < y { -1 } else { 1 }
         } }
         fail Unsupported { what: "sorting these numbers" }

@@ -59,11 +59,12 @@ def without_notes(want, got):
 
 
 def alike(want, got, about, doc):
-    """Whether two outputs differ only where uq means to: text like `no` or `22:22` gets quotes, decimals no exponent,
-    numbers from json keep their digits and null has no text in csv and others. `about` has the flags and the expression,
+    """Whether two outputs differ only where uq means to: text like `no` or `22:22` gets quotes, decimals no exponent, infinity
+    is `.inf`, numbers from json keep their digits and null has no text in csv and others. `about` has the flags and the expression,
     `doc` the input"""
     def common(s):
         s = re.sub(r"\x1b\[\d*m", "", s)
+        s = re.sub(r"(?<![\w.])\+?(-?)\.?(inf|nan)\b", lambda m: m[1] + m[2].lower(), s, flags=re.I)
         s = re.sub(r"""(\\*["'])(yes|no|on|off|=|[-+]?\d[\d_]*(:[0-5]?\d)+(\.[\d_]*)?)\1""", r"\2", s, flags=re.I)
         long = r"\d{7,}" if "json" in about or "e+" in want else r"\d{7,15}(?!\d)"
         return re.sub(rf"\d\.?\d*e[+-]\d+|{long}(\.\d+)?|0\.0000\d+", lambda m: repr(float(m[0])), s)

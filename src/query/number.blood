@@ -3,7 +3,7 @@ namespace uq
 
 /// How an integer is printed again after arithmetic.
 @derive(Copy, Eq)
-pub enum IntFormat { Decimal, Hex, Octal }
+pub enum IntFormat { Decimal, Hex, Octal, Binary }
 
 @derive(Copy)
 pub struct GoInt {
@@ -27,7 +27,7 @@ priv fn hex_value(c: u8) -> u64 {
     if c >= '0' && c <= '9' { (c - '0').to_u64() } else if x >= 'a' && x <= 'f' { (x - 'a').to_u64() + 10 } else { 16 }
 }
 
-/// Decimal, `0x1F` or `0o17`, underscores anywhere. `.None` when it is something else or too big.
+/// Decimal, `0x1F`, `0o17` or `0b11`, underscores anywhere. `.None` when it is something else or too big.
 pub fn go_parse_int(s: [u8]) -> Option<GoInt> {
     let i: u64 = skip_underscores(s, 0)
     let signed: bool = is_sign_at(s, i)
@@ -40,6 +40,7 @@ pub fn go_parse_int(s: [u8]) -> Option<GoInt> {
         let c: u8 = if k < s.len { s[k] } else { 0 }
         if c == 'x' || c == 'X' { format = .Hex; base = 16 }
         if c == 'o' { format = .Octal; base = 8 }
+        if c == 'b' { format = .Binary; base = 2 }
         if base != 10 {
             i = skip_underscores(s, k + 1)
             // Go gets the rest without the prefix, so `0x-1F` is fine
@@ -66,13 +67,13 @@ priv fn digits_value(s: [u8], from: u64, base: u64, max: u64) -> Option<u64> {
     if any { .Some(v) } else { .None }
 }
 
-/// Go's `%v`, `0x%X` and `0o%o`
+/// Go's `%v`, `0x%X`, `0o%o` and `0b%b`
 pub fn go_push_int(mut out: std.bytes.Bytes, format: IntFormat, value: i64) {
     if format is .Decimal { out.push_i64(value); return }
-    out.push_str(if format is .Hex { "0x" } else { "0o" })
+    out.push_str(if format is .Hex { "0x" } else if format is .Octal { "0o" } else { "0b" })
     if value < 0 { out.push_byte('-') }
     let v: u64 = if value < 0 { 0u64.wrapping_sub(value.to_u64()) } else { value.to_u64() }
-    let bits: u64 = if format is .Hex { 4 } else { 3 }
+    let bits: u64 = if format is .Hex { 4 } else if format is .Octal { 3 } else { 1 }
     let shift: u64 = 0
     while shift + bits < 64 && v >> (shift + bits) != 0 { shift += bits }
     let hex: [u8] = "0123456789ABCDEF"
@@ -271,8 +272,18 @@ pub fn go_push_float(mut out: std.bytes.Bytes, x: f64) {
     out.push_i64(e.abs())
 }
 
+/// A number as yaml has it, `.inf` and `.nan` too.
+pub fn read_float(s: [u8]) -> Option<f64> {
+    let i: u64 = if is_sign_at(s, 0) { 1 } else { 0 }
+    if s.len != i + 4 || s[i] != '.' { return go_parse_float(s) }
+    if i == 0 && same_word(s[1..4], "nan") { return .Some(0.0 / 0.0) }
+    if same_word(s[i + 1..s.len], "inf") { go_parse_float(if s[0] == '-' { "-inf" } else { "inf" }) } else { go_parse_float(s) }
+}
+
 /// Without an exponent, unless it is tiny or has no room in 64 bits.
 pub fn push_decimal(mut out: std.bytes.Bytes, x: f64) {
+    if x != x { out.push_str(".nan"); return }
+    if x.abs().to_bits() == std.f64.INF { out.push_str(if x < 0.0 { "-.inf" } else { ".inf" }); return }
     if x.abs() >= 0.000001 && x.abs() < 9223372036854775808.0 { go_push_fixed(mut out, x) } else { go_push_float(mut out, x) }
 }
 

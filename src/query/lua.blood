@@ -91,6 +91,13 @@ priv fn put_lua_edge(b: [u8], mut out: std.bytes.Bytes) {
     }
 }
 
+/// Lua has no `+1`, `1_000`, `0o17` or `0b11`.
+priv fn is_lua_number(b: [u8]) -> bool {
+    let i: u64 = if b.len > 0 && b[0] == '-' { 1 } else { 0 }
+    if i + 1 < b.len && b[i] == '0' && (b[i + 1] == 'o' || b[i + 1] == 'b') { return false }
+    b[0] != '+' && b.find_byte(0, b.len, '_') == b.len
+}
+
 /// `open` is the comment behind the `{`.
 priv fn Eval.lua_node(e: Eval, id: u32, depth: u64, open: yaml.Text, mut out: std.bytes.Bytes) fails { Bad } {
     match e.kind(id) {
@@ -101,11 +108,11 @@ priv fn Eval.lua_node(e: Eval, id: u32, depth: u64, open: yaml.Text, mut out: st
     }
     let b: [u8] = e.value(id)
     match e.tag(id) {
-        yaml.TAG_STR => put_lua_string(b, e.t.nodes[id].style, mut out)
+        yaml.TAG_STR | yaml.TAG_TIMESTAMP => put_lua_string(b, e.t.nodes[id].style, mut out)
         yaml.TAG_NULL => out.push_str("nil")
         yaml.TAG_BOOL => change_case(b, false, mut out)
         yaml.TAG_INT => {
-            if !std.bytes.starts_with(b, "0o") { return change_case(b, false, mut out) }
+            if is_lua_number(b) { return change_case(b, false, mut out) }
             let .Some(n) = parse_int(b) else { fail Bad { msg: "invalid number ${std.text.from_utf8_lossy(b)}" } }
             out.push_i64(n)
         }
@@ -116,7 +123,7 @@ priv fn Eval.lua_node(e: Eval, id: u32, depth: u64, open: yaml.Text, mut out: st
             if l.eq(".inf") || l.eq("+.inf") { out.push_str("(1/0)") }
             else if l.eq("-.inf") { out.push_str("(-1/0)") }
             else if l.eq(".nan") { out.push_str("(0/0)") }
-            else { out.push_bytes(b) }
+            else { for i in 0..b.len { if b[i] != '_' && (i > 0 || b[i] != '+') { out.push_byte(b[i]) } } }
         }
         _ => fail Bad { msg: "Lua can't have ${e.tag_name(id)}" }
     }
