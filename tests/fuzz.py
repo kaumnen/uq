@@ -56,8 +56,9 @@ def execute(binary, args, text):
     return r.returncode, r.stdout, r.stderr
 
 
-def compare(binary, job, seconds, seed, alike=alike, for_yq=lambda args, text: text):
-    """Runs what `job(rnd)` makes, arguments and input, with both until the time is up. `for_yq` is the input yq gets."""
+def compare(binary, job, seconds, seed, alike=alike, for_yq=lambda args, text: text, only_uq=lambda error: False):
+    """Runs what `job(rnd)` makes, arguments and input, with both until the time is up. `for_yq` is the input yq gets, `only_uq`
+    knows the errors of yq for what only uq can do."""
     uq, yq = os.path.abspath(binary), fetch.yq()
     rnd, count, wrong = random.Random(seed), collections.Counter(), []
 
@@ -73,6 +74,8 @@ def compare(binary, job, seconds, seed, alike=alike, for_yq=lambda args, text: t
                 if kind == "wrong" and want[0] == got[0]:
                     texts = [x[1].decode("utf-8", "replace") for x in (want, got)]
                     kind = "different on purpose" if alike(*texts, " ".join(args), text) else kind
+                elif kind == "wrong" and not got[0] and only_uq(want[2].decode("utf-8", "replace")):
+                    kind = "different on purpose"
                 count[kind] += 1
                 if kind == "wrong":
                     wrong.append((args, text, want, got))

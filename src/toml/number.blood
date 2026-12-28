@@ -58,16 +58,73 @@ priv fn float_form(b: [u8]) -> std.bytes.Bytes {
     out
 }
 
-/// Is it a date that TOML has too?
-pub fn is_toml_date(b: [u8]) -> bool {
+/// The parts that a date or a time has.
+@derive(Copy)
+priv struct DateParts {
+    priv day: bool = false
+    /// `T`, `t` or a space
+    priv between: u8 = 0
+    priv time: bool = false
+    priv seconds: bool = false
+    priv fraction: bool = false
+    /// `Z`, `z`, or a sign before an offset
+    priv zone: u8 = 0
+}
+
+/// `.None` when it is no date that TOML has.
+priv fn date_parts(b: [u8]) -> Option<DateParts> {
+    let p: DateParts = DateParts {}
     let i: u64 = like(b, 0, "0000-00-00")
-    if i == 0 || i == b.len { return i != 0 }
-    if b[i] != 'T' && b[i] != 't' && b[i] != ' ' { return false }
-    i = like(b, i + 1, "00:00:00")
-    if i == 0 { return false }
-    if i + 1 < b.len && b[i] == '.' && is_digit(b[i + 1]) { i += 1; while i < b.len && is_digit(b[i]) { i += 1 } }
-    if i == b.len || i + 1 == b.len && (b[i] == 'Z' || b[i] == 'z') { return true }
-    (b[i] == '+' || b[i] == '-') && like(b, i + 1, "00:00") == b.len
+    if i != 0 {
+        p.day = true
+        if i == b.len { return .Some(p) }
+        if b[i] != 'T' && b[i] != 't' && b[i] != ' ' { return .None }
+        p.between = b[i]
+        i += 1
+    }
+    i = like(b, i, "00:00")
+    if i == 0 { return .None }
+    p.time = true
+    let seconds: u64 = like(b, i, ":00")
+    if seconds != 0 {
+        p.seconds = true
+        i = seconds
+        if i + 1 < b.len && b[i] == '.' && is_digit(b[i + 1]) {
+            p.fraction = true
+            i += 1
+            while i < b.len && is_digit(b[i]) { i += 1 }
+        }
+    }
+    if i == b.len { return .Some(p) }
+    if !p.day { return .None }
+    p.zone = b[i]
+    if (b[i] == 'Z' || b[i] == 'z') && i + 1 == b.len { return .Some(p) }
+    let near: bool = i + 2 < b.len && (b[i + 1] < '2' || b[i + 1] == '2' && b[i + 2] < '4')
+    if (b[i] == '+' || b[i] == '-') && near && like(b, i + 1, "00:00") == b.len { .Some(p) } else { .None }
+}
+
+/// Is it a date or a time that TOML has too?
+pub fn is_toml_date(b: [u8]) -> bool { date_parts(b) is .Some(_) }
+
+/// How a date or a time is written, as a layout for `go_time_parse`. Seconds and zone can be missing, `.None` for other text.
+pub fn date_layout(b: [u8]) -> Option<std.bytes.Bytes> {
+    let .Some(p) = date_parts(b) else { return .None }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if p.day { out.push_str("2006-01-02") }
+    if p.between != 0 { out.push_byte(p.between) }
+    if p.time { out.push_str("15:04") }
+    if p.seconds { out.push_str(":05") }
+    if p.fraction { out.push_str(".999999999") }
+    if p.zone == 'z' { out.push_byte('z') } else if p.zone != 0 { out.push_str("Z07:00") }
+    .Some(out)
+}
+
+/// Is there such a day and time?
+priv fn is_real_date(b: [u8]) -> bool {
+    let .Some(p) = date_parts(b) else { return false }
+    if p.between == 'T' && p.seconds && p.zone != 0 && p.zone != 'z' { return uq.is_date_like(uq.RFC3339, b) }
+    let layout: std.bytes.Bytes = date_layout(b) ?? { return false }
+    uq.is_date_like(layout.view_of(), b)
 }
 
 /// Where the text at `from` ends that looks like `form`, with any digit for a `0`. 0 when it doesn't.

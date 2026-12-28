@@ -73,5 +73,17 @@ test "dates" {
         assert answer("with_dtf(\"Jan 2006\"; sort)",
             "[Feb 2021, Mar 2020, Jan 2021]\n") == "[Mar 2020, Jan 2021, Feb 2021]\n"
         assert answer(".a | to_unix", "a: x\n") == "bad"
+        // without a zone, seconds or a day
+        assert answer(".a += \"1h\" | .a", "a: 2021-01-31 23:30:00\n") == "2021-02-01 00:30:00\n"
+        assert answer(".a += \"1h\" | .a", "a: !!timestamp 23:30\n") == "00:30\n"
+        assert answer(".a < .b, (.a | to_unix)", "a: 2021-01-31 23:00:00\nb: 2021-02-01\n") == "true\n1612134000\n"
+        assert answer(".a | to_unix", "a: !!timestamp 23:30\n") == "bad"
+    }
+}
+
+test "infinity" {
+    provide { Sealed } {
+        assert answer(".a > 5, .a * -1, 0 / 0", "a: .inf\n") == "true\n-.inf\n.nan\n"
+        assert answer("sort", "[.inf, 1, -.Inf]\n") == "[-.Inf, 1, .inf]\n"
     }
 }

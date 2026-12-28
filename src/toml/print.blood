@@ -26,7 +26,9 @@ pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) fails
     if n.kind is .Scalar {
         p.push_above(t, src, id, true, mut out)
         if above(t, id, true).len > 0 && n.tag == uq.yaml.TAG_NULL { return }
-        out.push_bytes(t.bytes(src, n.text))
+        let b: [u8] = t.bytes(src, n.text)
+        let form: Option<std.bytes.Bytes> = if tag_of(t, src, n) == uq.yaml.TAG_FLOAT { plain_form(b, uq.yaml.TAG_FLOAT) } else { .None }
+        if form is .Some(f) { out.push_bytes(f.view_of()) } else { out.push_bytes(b) }
         out.push_byte('\n')
         return
     }
@@ -202,7 +204,7 @@ priv fn above(t: uq.yaml.Tree, id: u32, header: bool) -> uq.yaml.Text {
 priv fn is_kept(t: uq.yaml.Tree, id: u32, header: bool) -> bool {
     let x: uq.yaml.Extra = t.extra(id)
     let m: uq.yaml.Margin = t.margins[x.margin]
-    x.margin != 0 && is_same(x.head, m.head) && (header || m.below.len == 0 || !is_map(t, id))
+    x.margin != 0 && is_same(x.head, m.head) && (header || m.below.len == 0 || m.noted || !is_map(t, id))
 }
 
 priv fn Printer.push_above(p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, header: bool, mut out: std.bytes.Bytes) {
@@ -218,11 +220,12 @@ pub fn has_notes(t: uq.yaml.Tree, id: u32) -> bool {
     if n.kind is .Scalar { return false }
     let list: bool = n.kind is .Seq
     let m: uq.yaml.Margin = t.margin(id)
-    if list && m.open.len + m.below.len > 0 { return true }
+    if (list || m.noted) && m.open.len + m.below.len > 0 { return true }
     let k: u32 = n.child
     while k != 0 {
         let v: u32 = if list { k } else { t.nodes[k].next }
-        if list && above(t, v, false).len + t.margin(v).line.len > 0 || has_notes(t, v) { return true }
+        if list && above(t, v, false).len + t.margin(v).line.len > 0 { return true }
+        if m.noted && above(t, v, false).len + t.extra(v).line.len > 0 || has_notes(t, v) { return true }
         k = t.nodes[v].next
     }
     false
@@ -271,6 +274,38 @@ priv fn Printer.long_array(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, 
     out.push_byte(']')
 }
 
+/// Every pair on a line of its own, below its comments.
+priv fn Printer.long_table(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes)
+    fails { uq.Unsupported } {
+    let m: uq.yaml.Margin = t.margin(id)
+    out.push_byte('{')
+    push_behind(t.bytes(src, m.open), mut out)
+    out.push_byte('\n')
+    p.indent += 1
+    let first: bool = true
+    let k: u32 = t.nodes[id].child
+    while k != 0 {
+        let v: u32 = t.nodes[k].next
+        if !is_null(t, src, v) {
+            let b: [u8] = t.bytes(src, above(t, v, false))
+            p.lines(if first && b.starts_with("\n") { b[1..b.len] } else { b }, mut out)
+            first = false
+            p.margin(mut out)
+            push_key(mut p.quoter, t.bytes(src, t.nodes[k].text), mut out)
+            out.push_str(" = ")
+            p.value(t, src, v, mut out)?
+            out.push_byte(',')
+            push_behind(t.bytes(src, t.extra(v).line), mut out)
+            out.push_byte('\n')
+        }
+        k = t.nodes[v].next
+    }
+    p.lines(t.bytes(src, m.below), mut out)
+    p.indent -= 1
+    p.margin(mut out)
+    out.push_byte('}')
+}
+
 priv fn Printer.margin(p: Printer, mut out: std.bytes.Bytes) { for _ in 0..p.indent { out.push_str("  ") } }
 
 /// Comments on lines of their own.
@@ -307,8 +342,8 @@ priv fn Printer.value(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut o
     }
     p.deeper()?
     let map: bool = n.kind is .Map
-    if !map && has_notes(t, id) {
-        p.long_array(t, src, id, mut out)?
+    if (!map || t.margin(id).noted) && has_notes(t, id) {
+        if map { p.long_table(t, src, id, mut out)? } else { p.long_array(t, src, id, mut out)? }
         p.depth -= 1
         return
     }

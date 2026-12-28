@@ -39,6 +39,7 @@ pub fn Eval.import(mut e: Eval, t: yaml.Tree, src: [u8]) -> u32 fails { Unsuppor
         let x: yaml.Margin = t.margins[i]
         e.t.margins.push(yaml.Margin {
             head: m.text(x.head), above: m.text(x.above), below: m.text(x.below), line: m.text(x.line), open: m.text(x.open)
+            noted: x.noted
         })
     }
     nodes

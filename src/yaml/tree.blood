@@ -92,7 +92,8 @@ pub struct Extra {
     pub margin: u32 = 0
 }
 
-/// The comments around a table or an item of a list in TOML, where they were in the file. Only the TOML printer looks at them.
+/// The comments around a table or in a list or an inline table in TOML, where they were in the file. Only the TOML printer
+/// looks at them.
 @derive(Copy)
 pub struct Margin {
     /// `Extra.head` when it was read, `above` is only right as long as it is the same
@@ -103,8 +104,10 @@ pub struct Margin {
     pub below: Text = Text {}
     /// behind a header or an item
     pub line: Text = Text {}
-    /// behind the `[` of a list
+    /// behind the `[` of a list or the `{` of an inline table
     pub open: Text = Text {}
+    /// an inline table with a line break, only TOML 1.1 has that and comments in it. Others can't get any
+    pub noted: bool = false
 }
 
 /// Where a document comes from. Only its root knows.

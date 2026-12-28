@@ -296,6 +296,11 @@ priv fn Printer.desolve(mut p: Printer, v: [u8], n: Node) {
     } else if tag == TAG_INT || tag == TAG_FLOAT { tag = TAG_AUTO }
     else if tag == TAG_NULL || tag == TAG_BOOL || tag == TAG_TIMESTAMP || tag == TAG_MERGE {
         if resolve(v) == tag { tag = TAG_AUTO }
+        else if tag == TAG_TIMESTAMP && uq.toml.is_toml_date(v) {
+            // yaml has no type for `07:32:00`
+            if is_old_value(v) { style = DOUBLE }
+            tag = TAG_AUTO
+        }
     }
     p.tag = tag
     p.style = if style & QUOTED == 0 { if p.scan & SCAN_MULTI != 0 && v.find_byte(0, v.len, '\n') < v.len { LITERAL } else { 0 } }

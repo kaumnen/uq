@@ -101,8 +101,8 @@ priv fn Reader.any_value(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u32 f
         uq.yaml.Node { text: text, tag: uq.yaml.TAG_STR }
     } else if c == 't' { uq.yaml.Node { text: r.word(src, "true")?, tag: uq.yaml.TAG_BOOL } }
         else if c == 'f' { uq.yaml.Node { text: r.word(src, "false")?, tag: uq.yaml.TAG_BOOL } }
-        else if is_digit(c) && is_date(src, r.at) { r.date(src, mut t)? }
-        else { r.number(src)? }
+        else if is_digit(c) && is_date(src, r.at) { r.date(src)? }
+        else { r.number(src, mut t)? }
     t.add(n)
 }
 
@@ -178,18 +178,38 @@ priv fn Reader.inline_table(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u3
     let map: u32 = t.add(uq.yaml.Node { kind: .Map, tag: uq.yaml.TAG_MAP, style: uq.yaml.INLINE })
     let after: bool = false
     let from: u64 = r.path.len()
+    let mark: u64 = r.made.len()
+    let waiting: u64 = r.notes.len()
+    let last: u32 = 0
+    let m: uq.yaml.Margin = uq.yaml.Margin {}
     r.at += 1
+    let line: u64 = r.at
     loop {
+        let gap: u64 = r.at
         r.at = skip_lines(src, r.at)
+        if !m.noted && std.bytes.find_byte(src, gap, r.at, '\n') < r.at { m.noted = true }
         let c: u8 = byte_at(src, r.at)
         if c == '}' { break }
-        if c == '#' { fail r.bad(src, "no comments in inline tables") }
+        if c == '#' {
+            let behind: bool = std.bytes.find_byte(src, line, r.at, '\n') == r.at
+            let text: uq.yaml.Text = r.comment(src)?
+            if behind && last == 0 { m.open = text }
+            else if behind && t.extra(last).line.len == 0 { t.set_extra(last, uq.yaml.Extra { line: text, ..t.extra(last) }) }
+            else { r.notes.push(text) }
+            line = r.at
+            continue
+        }
         if (c == ',') != after { fail r.bad(src, "expected ${if after { "a comma" } else { "a key" }} in an inline table") }
         after = !after
-        if c == ',' { r.at += 1; continue }
+        if c == ',' { r.at += 1; line = r.at; continue }
         let at: u64 = r.at
         let names: u64 = r.spans.names.len()
         let value: u32 = r.pair(src, mut t)?
+        let above: uq.yaml.Text = r.joined(src, mut t, waiting)
+        r.add_notes(src, mut t, value, waiting)
+        if above.len > t.extra(value).head.len { t.set_margin(value, uq.yaml.Margin { head: t.extra(value).head, above: above, ..t.margin(value) }) }
+        last = value
+        line = r.at
         if r.spans.on { r.spans.inner.insert(value, Entry { at: at, end: r.at, value: value, from: names, to: names + 1 }) }
         let at: u32 = map
         for i in from..r.path.len() {
@@ -210,6 +230,13 @@ priv fn Reader.inline_table(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u3
         r.path.truncate(from)
     }
     r.at += 1
+    if m.noted {
+        m.below = r.joined(src, mut t, waiting)
+        r.notes.truncate(waiting)
+        t.set_margin(map, m)
+        // `b` of `b.c = 1`
+        for i in mark..r.made.len() { t.set_margin(r.made[i], uq.yaml.Margin { noted: true, ..t.margin(r.made[i]) }) }
+    }
     map
 }
 
@@ -253,24 +280,24 @@ priv fn Reader.digits(mut r: Reader, src: [u8], base: u8) fails { uq.Bad } {
     if last == 0 || last == '_' { fail r.bad(src, "expected a digit") }
 }
 
-priv fn Reader.number(mut r: Reader, src: [u8]) -> uq.yaml.Node fails { uq.Bad, uq.Unsupported } {
+priv fn Reader.number(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> uq.yaml.Node fails { uq.Bad } {
     let from: u64 = r.at
     let signed: bool = src.len > from && (src[from] == '+' || src[from] == '-')
     if signed { r.at += 1 }
     let first: u64 = r.at
     let c: u8 = byte_at(src, first)
     if c == 'i' || c == 'n' {
-        let text: uq.yaml.Text = r.word(src, if c == 'i' { "inf" } else { "nan" })?
-        if signed && c == 'n' { fail uq.Unsupported { what: "nan with a sign in TOML" } }
-        return uq.yaml.Node { text: range(from, first + text.len.to_u64()), tag: uq.yaml.TAG_FLOAT }
+        let _: uq.yaml.Text = r.word(src, if c == 'i' { "inf" } else { "nan" })?
+        // `-.inf` as in other formats, the sign of nan means nothing
+        let form: str = if c == 'n' { ".nan" } else if src[from] == '-' { "-.inf" } else { ".inf" }
+        return uq.yaml.Node { text: t.keep(form), tag: uq.yaml.TAG_FLOAT }
     }
     if !is_digit(c) { fail r.bad(src, "expected a value") }
     let x: u8 = byte_at(src, first + 1)
     if c == '0' && (x == 'x' || x == 'o' || x == 'b') {
         if signed { fail r.bad(src, "a number like this has no sign") }
-        if x == 'b' { fail uq.Unsupported { what: "binary numbers in TOML" } }
         r.at += 2
-        r.digits(src, if x == 'x' { 16 } else { 8 })?
+        r.digits(src, if x == 'x' { 16 } else if x == 'o' { 8 } else { 2 })?
         return r.checked(src, from, false)?
     }
     r.digits(src, 10)?
@@ -308,9 +335,8 @@ priv fn is_date(src: [u8], at: u64) -> bool {
     c == ':' || (is_digit(c) && is_digit(byte_at(src, at + 3)) && byte_at(src, at + 4) == '-')
 }
 
-/// Dates need a time and a zone. Their tag is empty.
-priv fn Reader.date(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> uq.yaml.Node
-    fails { uq.Bad, uq.Unsupported } {
+/// A date, a time or both.
+priv fn Reader.date(mut r: Reader, src: [u8]) -> uq.yaml.Node fails { uq.Bad } {
     let from: u64 = r.at
     loop {
         let c: u8 = byte_at(src, r.at)
@@ -319,21 +345,8 @@ priv fn Reader.date(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> uq.yaml.No
         if !part { break }
         r.at += 1
     }
-    if !uq.is_date_time(src[from..r.at]) {
-        // a date, a date with a time, a time or a space in place of the T
-        for around in [("", "T00:00:00Z"), ("", "Z"), ("2006-01-02T", "Z"), ("", "")] {
-            let b: std.bytes.Bytes = std.bytes.Bytes.new()
-            b.push_str(around.0)
-            for c in src[from..r.at] { b.push_byte(if c == ' ' { 'T' } else { c }) }
-            b.push_str(around.1)
-            if uq.is_date_time(b.view_of()) { fail uq.Unsupported { what: "TOML dates that are not like 2006-01-02T15:04:05Z" } }
-        }
-        fail r.bad(src, "this is not a date")
-    }
-    if r.no_tag == 0 {
-        r.no_tag = t.tag_id(src, "", uq.yaml.Text {})?
-    }
-    uq.yaml.Node { text: range(from, r.at), tag: r.no_tag }
+    if !is_real_date(src[from..r.at]) { fail r.bad(src, "this is not a date") }
+    uq.yaml.Node { text: range(from, r.at), tag: uq.yaml.TAG_TIMESTAMP }
 }
 
 // Text.

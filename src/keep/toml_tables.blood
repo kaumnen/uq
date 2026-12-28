@@ -302,7 +302,7 @@ priv fn TomlEdits.spot(mut d: TomlEdits, x: Toml, id: u32, old: Kid, new: Kid) f
     match p.kind {
         .Pair => {
             d.head(x, p.entry, old.val, new.val)?
-            d.line_note(x, p.entry, old.val, new.val)?
+            d.line_note(x, x.spans.entry(p.entry).end, old.val, new.val)?
             d.value(x, x.spans.entry(p.entry).value, old.val, new.val)?
         }
         .Dotted => {

@@ -23,8 +23,6 @@ pub struct Reader {
     priv made: Vec<u32> = []
     /// "null", the text of such a map
     priv null: uq.yaml.Text = uq.yaml.Text {}
-    /// the empty tag, for dates
-    priv no_tag: u16 = 0
     /// some key is a pattern or an index, or is there twice
     priv odd: bool = false
     /// that key is in the value that was read
@@ -66,7 +64,7 @@ pub fn Reader.next(mut r: Reader, mut e: uq.Eval) -> Option<u32>
             let all: uq.yaml.Text = r.joined(e.src.view_of(), mut e.t, 0)
             r.only = e.t.bytes(e.src.view_of(), all).to_vec()
         }
-        if !seen { r.add_notes(e.src.view_of(), mut e.t, r.open) }
+        if !seen { r.add_notes(e.src.view_of(), mut e.t, r.open, 0) }
         else if !used && !pair { r.add_below(e.src.view_of(), mut e.t) }
         if line is .End {
             let below: uq.yaml.Text = r.joined(e.src.view_of(), mut e.t, 0)
@@ -80,7 +78,7 @@ pub fn Reader.next(mut r: Reader, mut e: uq.Eval) -> Option<u32>
                 r.open = e.t.add(uq.yaml.Node { kind: .Map, tag: uq.yaml.TAG_MAP })
                 r.is_list = list
                 std.mem.swap(mut r.table, mut r.path)
-                r.add_notes(e.src.view_of(), mut e.t, r.open)
+                r.add_notes(e.src.view_of(), mut e.t, r.open, 0)
                 if note.len > 0 {
                     let above: uq.yaml.Text = above(e.t, r.open, true)
                     e.t.set_margin(r.open, uq.yaml.Margin { head: e.t.extra(r.open).head, above: above, line: note })
@@ -88,7 +86,7 @@ pub fn Reader.next(mut r: Reader, mut e: uq.Eval) -> Option<u32>
                 used = false
             }
             .Pair { value, note } => {
-                r.add_notes(e.src.view_of(), mut e.t, value)
+                r.add_notes(e.src.view_of(), mut e.t, value, 0)
                 if note.len > 0 { e.t.set_extra(value, uq.yaml.Extra { line: note, ..e.t.extra(value) }) }
                 r.put(mut e, value)?
                 used = true
@@ -97,7 +95,9 @@ pub fn Reader.next(mut r: Reader, mut e: uq.Eval) -> Option<u32>
         }
     }
     r.close(mut e)?
-    if e.t.nodes[r.root].child == 0 { .None } else { .Some(r.root) }
+    if e.t.nodes[r.root].child == 0 { return .None }
+    if !r.spans.on && e.opts.output != uq.Format.Toml { move_notes(mut e.t, e.src.view_of(), r.root) }
+    .Some(r.root)
 }
 
 /// Puts the open table where it belongs.
@@ -111,14 +111,15 @@ priv fn Reader.close(mut r: Reader, mut e: uq.Eval) needs { uq.World } fails { u
     std.mem.swap(mut r.table, mut r.path)
 }
 
-/// Gives the comments that wait to a node, below those that it has.
-priv fn Reader.add_notes(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32) {
-    if r.notes.len() == 0 { return }
+/// Gives the comments that wait from number `from` on to a node, below those that it has.
+pub fn Reader.add_notes(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32, from: u64) {
+    let n: u64 = r.notes.len()
+    if n == from { return }
     let x: uq.yaml.Extra = t.extra(id)
-    if x.head.len == 0 && r.notes.len() == 1 { x.head = r.notes[0] } else {
+    if x.head.len == 0 && n == from + 1 { x.head = r.notes[from] } else {
         let all: std.bytes.Bytes = std.bytes.Bytes.new()
         all.push_bytes(t.bytes(src, x.head))
-        for i in 0..r.notes.len() {
+        for i in from..n {
             if all.len() > 0 { all.push_byte('\n') }
             all.push_bytes(t.bytes(src, r.notes[i]))
         }
@@ -126,12 +127,13 @@ priv fn Reader.add_notes(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32)
     }
     t.set_extra(id, x)
     let gaps: bool = false
-    for i in 1..r.notes.len() { if is_below_gap(src, r.notes[i].at.to_u64()) { gaps = true } }
+    // an empty line above the first one is not kept
+    for i in from + 1..n { if is_below_gap(src, r.notes[i].at.to_u64()) { gaps = true } }
     if gaps {
-        let all: uq.yaml.Text = r.joined(src, mut t, 0)
+        let all: uq.yaml.Text = r.joined(src, mut t, from)
         t.set_margin(id, uq.yaml.Margin { head: x.head, above: all, ..t.margin(id) })
     }
-    r.notes.clear()
+    r.notes.truncate(from)
 }
 
 /// The same for the open table when they are below its header.
@@ -148,7 +150,7 @@ priv fn Reader.add_below(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) {
         all.push_byte('\n')
         below = t.keep(all.view_of())
     }
-    r.add_notes(src, mut t, r.open)
+    r.add_notes(src, mut t, r.open, 0)
     t.set_margin(r.open, uq.yaml.Margin { head: t.extra(r.open).head, above: above, below: below, ..t.margin(r.open) })
 }
 

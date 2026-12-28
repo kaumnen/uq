@@ -293,9 +293,8 @@ pub fn parse_date_time(layout: [u8], text: [u8], mut z: Zones) -> GoTime
     }
 }
 
-/// Is it a date with a time and a zone, as in the default layout?
-pub fn is_date_time(text: [u8]) -> bool {
-    try { time_unix(time_scan(RFC3339, text)?)?; true } catch { NoTime {} => false }
+pub fn is_date_like(layout: [u8], text: [u8]) -> bool {
+    try { time_unix(time_scan(layout, text)?)?; true } catch { NoTime {} => false }
 }
 
 /// Go's `time.Parse`

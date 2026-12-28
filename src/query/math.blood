@@ -29,7 +29,7 @@ priv fn run_math(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad
             .ToNumber => e.to_number(id)?
             .FromUnix => e.from_unix(id)?
             .ToUnix => {
-                let t: GoTime = e.date(c, id)?
+                let t: GoTime = e.day(c, id)?
                 e.int_at(id, t.unix)
             }
             _ => fail Unsupported { what: "this operator" }
@@ -61,7 +61,7 @@ priv fn math_int(b: [u8]) -> GoInt fails { Bad } {
 }
 
 priv fn math_float(b: [u8]) -> f64 fails { Bad } {
-    if go_parse_float(b) is .Some(n) { return n }
+    if read_float(b) is .Some(n) { return n }
     fail Bad { msg: "cannot read ${std.text.from_utf8_lossy(b)} as a number" }
 }
 
@@ -384,10 +384,24 @@ priv fn Eval.to_number(mut e: Eval, id: u32) -> u32 fails { Bad } {
 
 // Dates.
 
-/// The value of a node as a date in the layout of `with_dtf`.
+/// The layout of `with_dtf`, or that of a date which is not written in the usual way: `2006-01-02 15:04` or `15:04:05`.
+priv fn Eval.layout_of(mut e: Eval, c: Ctx, id: u32) -> yaml.Text {
+    if c.layout.len > 0 || is_date_like(RFC3339, e.value(id)) || is_date_like("2006-01-02", e.value(id)) { return c.layout }
+    match toml.date_layout(e.value(id)) { .Some(own) => e.t.keep(own.view_of()), .None => yaml.Text {} }
+}
+
+/// The same for operators that need a day, `07:32` has none.
+priv fn Eval.day(mut e: Eval, c: Ctx, id: u32) -> GoTime needs { World } fails { Bad, Unsupported } {
+    let b: [u8] = e.value(id)
+    if c.layout.len == 0 && b.len > 2 && b[2] == ':' { fail Bad { msg: "'${std.text.from_utf8_lossy(b)}' is a time without a date" } }
+    e.date(c, id)?
+}
+
+/// The value of a node as a date.
 priv fn Eval.date(mut e: Eval, c: Ctx, id: u32) -> GoTime needs { World } fails { Bad, Unsupported } {
+    let own: yaml.Text = e.layout_of(c, id)
     let src: [u8] = e.src.view_of()
-    let layout: [u8] = if c.layout.len == 0 { RFC3339 } else { e.t.bytes(src, c.layout) }
+    let layout: [u8] = if own.len == 0 { RFC3339 } else { e.t.bytes(src, own) }
     parse_date_time(layout, e.t.bytes(src, e.t.nodes[id].text), mut e.zones)?
 }
 
@@ -416,7 +430,8 @@ priv fn Eval.move_date(mut e: Eval, c: Ctx, l: u32, r: u32, back: bool) -> u32
     by.push_bytes(if minus { text[1..text.len] } else { text })
     let nanos: i64 = go_duration(by.view_of())?
     let t: GoTime = e.date(c, l)?
-    let moved: yaml.Text = e.date_text(t.add(nanos), c.layout)
+    let layout: yaml.Text = e.layout_of(c, l)
+    let moved: yaml.Text = e.date_text(t.add(nanos), layout)
     e.with_value(l, e.tag(l), moved)?
 }
 
@@ -465,7 +480,7 @@ priv fn op_time_zone(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails {
     let out: Vec<u32> = []
     for i in 0..c.len {
         let id: u32 = e.pool[c.at + i]
-        let t: GoTime = e.date(c, id)?
+        let t: GoTime = e.day(c, id)?
         let tag: u16 = e.tag(id)
         if tag == 0 { fail Unsupported { what: "the time zone of an alias" } }
         let text: yaml.Text = e.date_text(t.in_zone(zone), c.layout)

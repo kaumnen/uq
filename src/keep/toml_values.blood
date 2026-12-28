@@ -275,10 +275,33 @@ priv fn TomlEdits.cell(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>, i: 
             let put: uq.yaml.Text = d.k.put(out.view_of())
             d.k.replace(x.s, e.at, x.spans.name(e.from).end, put, VALUE)
         }
+        if !d.strip { d.pair_notes(x, if i == 0 { x.old.nodes[id].pos.to_u64() } else { cells[i - 1].after }, c, old.val, new.val)? }
     } else if !d.strip && !x.old.bytes(x.s, x.old.extra(old.val).head).eq(x.new.bytes(x.src, x.new.extra(new.val).head)) {
         d.cell_note(x, if i == 0 { x.old.nodes[id].pos.to_u64() } else { cells[i - 1].after }, c, old.val, new.val)?
     }
     d.value(x, c.val, old.val, new.val)?
+}
+
+/// The comments above and behind a pair, `from` is where the one before it ends.
+priv fn TomlEdits.pair_notes(mut d: TomlEdits, x: Toml, from: u64, c: Cell, old: u32, new: u32) fails { NoWay } {
+    let notes: (bool, bool) = x.same_notes(old, new)
+    if !notes.0 {
+        let line: u64 = line_start(x.s, c.at)
+        if !starts_line(x.s, c.at) { fail NoWay {} }
+        d.note_lines(x, next_line(x.s, from), line, line, old, new, 0)?
+    }
+    if !notes.1 {
+        let rest: u64 = skip_blanks(x.s, c.after)
+        if !is_line_end(x.s, rest) && x.s[rest] != '#' { fail NoWay {} }
+        d.line_note(x, c.after, old, new)?
+    }
+}
+
+/// Are the comments above and behind two values the same?
+priv fn Toml.same_notes(x: Toml, old: u32, new: u32) -> (bool, bool) {
+    let a: uq.yaml.Extra = x.old.extra(old)
+    let b: uq.yaml.Extra = x.new.extra(new)
+    (x.old.bytes(x.s, a.head).eq(x.new.bytes(x.src, b.head)), x.old.bytes(x.s, a.line).eq(x.new.bytes(x.src, b.line)))
 }
 
 /// The comment of an item: the first one between `from` and it, also when that is behind the item before it.
@@ -314,6 +337,12 @@ priv fn TomlEdits.new_piece(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>
             wide = x.s[x.spans.name(e.from).end] != '='
         }
         p.text.push_str(if wide { " = " } else { "=" })
+        if cells.len() > 0 && starts_line(x.s, cells[0].at) { indent = x.s.view_of()[line_start(x.s, cells[0].at)..cells[0].at] }
+        if !d.strip {
+            p.above = toml_note_lines(x.new, x.src, new.val, indent)
+            p.note = toml_line_note(x.new.bytes(x.src, x.new.extra(new.val).line))?
+            d.notes = add(d.notes, add(sum_notes(p.above.view_of()), sum_notes(p.note.view_of())))
+        }
     } else {
         if cells.len() > 0 { indent = x.s.view_of()[line_start(x.s, cells[0].at)..cells[0].at] }
         uq.toml.emit_comment(x.new, x.src, new.val, mut p.above)
@@ -332,7 +361,11 @@ priv fn TomlEdits.moved_piece(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cel
     let cuts: u64 = d.cuts.len()
     // the comment that was read with it can be the one behind the item before it
     if new.key == 0 && !toml_alike(x.old, x.s, old.val, x.new, x.src, new.val, notes, 0) && !d.strip { fail NoWay {} }
-    if new.key != 0 { d.cell(x, id, cells, i, old, new)? }
+    if new.key != 0 {
+        let same: (bool, bool) = x.same_notes(old.val, new.val)
+        if !d.strip && !(same.0 && same.1) { fail NoWay {} }
+        d.cell(x, id, cells, i, old, new)?
+    }
     d.settle(x, cuts, edits)
     d.k.apply(x.s, c.at, c.end, edits, mut p.text)?
     d.notes = add(d.notes, x.marks(c.at, c.end))
@@ -430,11 +463,11 @@ priv fn TomlEdits.fill(mut d: TomlEdits, x: Toml, id: u32, b: Vec<Kid>) fails { 
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     for i in 0..b.len() {
         let p: Piece = d.new_piece(x, id, [], b[i])?
-        if !long && p.above.len() > 0 { fail NoWay {} }
+        if !long && p.above.len() + p.note.len() > 0 { fail NoWay {} }
         out.push_bytes(indented(p.above.view_of(), indent.view_of()).view_of())
         out.push_bytes(indent.view_of())
         out.push_bytes(p.text.view_of())
-        if long { out.push_str(",\n") } else if i + 1 < b.len() { out.push_str(", ") }
+        if long { out.push_byte(','); out.push_bytes(p.note.view_of()); out.push_byte('\n') } else if i + 1 < b.len() { out.push_str(", ") }
     }
     if long {
         let at: u64 = line_start(s, to)

@@ -137,7 +137,6 @@ docker run --rm -v "$PWD:/workdir" ghcr.io/kaumnen/uq '.services.web.image' comp
 
 - some parts of jq's language
 - Lua files with code in them
-- some TOML: binary numbers, dates without a time zone
 - UTF-16
 - shell completion
 - `uq mcp` and time zone names like `Europe/Oslo` on Windows

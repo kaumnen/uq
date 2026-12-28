@@ -59,6 +59,7 @@ jobs:
           python3 tests/keep_json.py ./uq 30 "$SEED"
           python3 tests/keep_toml.py ./uq 30 "$SEED"
           python3 tests/notes_lua.py ./uq 20 "$SEED"
+          python3 tests/notes_toml.py ./uq 20 "$SEED"
       - name: compare on mutated yaml
         run: python3 tests/fuzz.py ./uq 60 "$SEED"
       - name: compare on random expressions
@@ -105,6 +106,7 @@ jobs:
           python3 tests/keep_json.py ./uq.exe 20 1
           python3 tests/keep_toml.py ./uq.exe 20 1
           python3 tests/notes_lua.py ./uq.exe 10 1
+          python3 tests/notes_toml.py ./uq.exe 10 1
           python3 tests/fuzz.py ./uq.exe 20 "$SEED"
           python3 tests/fuzz_query.py ./uq.exe 20 "$SEED"
           python3 tests/fuzz_formats.py ./uq.exe 20 "$SEED"

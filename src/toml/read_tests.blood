@@ -4,20 +4,28 @@ priv fn from_toml(doc: str) -> str needs { World, Posix, std.sys.Stdio } { conve
 
 test "toml values" {
     provide { Sealed } {
-        assert from_toml("a = [1_0, 0xFf, 1.5e3, -inf, true, 1979-05-27T07:32:00Z]") ==
-            "a:\n  - 1_0\n  - 0xFf\n  - 1.5e3\n  - -inf\n  - true\n  - 1979-05-27T07:32:00Z\n"
+        assert from_toml("a = [1_0, 0xFf, 1.5e3, -inf, -nan, true, 0b11]") ==
+            "a:\n  - 1_0\n  - 0xFf\n  - 1.5e3\n  - -.inf\n  - .nan\n  - true\n  - 0b11\n"
         assert from_toml("a = \"\\u00e9\\x41\"\nb = 'C:\\x'\nc = \"\"\"\nx \\\n   y\"\"\"\"") == "a: éA\nb: C:\\x\nc: x y\"\n"
         assert from_toml("a = \"1\"") == "a: \"1\"\n"
     }
 }
 
+test "toml dates and times" {
+    provide { Sealed } {
+        for v in ["1979-05-27T07:32:00Z", "1979-05-27 07:32:00.5-07:00", "1979-05-27T07:32Z", "1979-05-27t07:32:00z", "1979-05-27",
+            "1979-05-27T07:32:00", "1979-05-27 07:32", "07:32:00.25", "07:32"] {
+            assert converted(.Toml, .Toml, "a = $v\nb = [$v]\n") == "a = $v\nb = [$v]\n"
+            assert converted(.Toml, .Json, "a = $v\n") == "{\n  \"a\": \"$v\"\n}\n"
+            assert from_toml("a = $v\n") == (if v.byte(2) == ':' { "a: \"$v\"\n" } else { "a: $v\n" })
+        }
+    }
+}
+
 test "broken toml" {
     provide { Sealed } {
-        for v in ["0b1", "+nan", "1979-05-27", "07:32:00", "1979-05-27T07:32:00", "1979-05-27 07:32:00.5"] {
-            assert from_toml("a = $v\n") == "unsupported"
-        }
-        for v in ["01", "1__0", "9223372036854775808", "1979-13-27", "07:61:00", "\"\\q\"",
-            "\"\\ud800\"", "[1 2]", "[,]", "{ a = 1 # x\n}", "\"a\nb\"", "'\x01'", "1 2", ""] {
+        for v in ["01", "1__0", "9223372036854775808", "1979-13-27", "1979-02-29", "07:61:00", "07:32Z", "07:32.5", "07:32:00.", "7:32", "1979-05-27T", "1979-05-27T07:32:00+24:00", "\"\\q\"",
+            "\"\\ud800\"", "[1 2]", "[,]", "{ a = 1 # x }", "\"a\nb\"", "'\x01'", "1 2", ""] {
             assert from_toml("a = $v\n") == "bad"
         }
         for doc in ["a", "[a", "[a]]", "[[a]", "a. = 1", "= 1", "[a] b = 1"] { assert from_toml(doc) == "bad" }
@@ -59,10 +67,23 @@ test "toml keys that look like patterns or are indexes" {
 
 test "toml comments" {
     provide { Sealed } {
-        assert from_toml("# top\n\n# too\na = 1 # b\n[c] # gone\n# x\nd = 1\n# e\n[e]\n# gone\n") ==
-            "# top\n# too\na: 1 # b\nc:\n  d: 1\n  # x\ne: {\n  # e\n  # gone\n}\n"
-        assert from_toml("a = [ # one\n  # two\n  1, # three\n  2\n  # four\n]\n") == "a:\n  # one\n  - 1\n  # three\n  - 2\n"
+        assert from_toml("# top\n\n# too\na = 1 # b\n[c] # line\n# x\nd = 1\n# e\n[e]\n# below\n") ==
+            "# top\n# too\na: 1 # b\nc: # line\n  # x\n  d: 1\n# e\n# below\ne: {}\n"
+        assert from_toml("a = [ # one\n  # two\n  1, # three\n  2\n  # four\n]\n") == "a: # one\n  # two\n  - 1 # three\n  - 2\n  # four\n"
         assert converted(.Toml, .Yaml, "# only\n") == ""
+    }
+}
+
+test "comments in inline toml tables" {
+    provide { Sealed } {
+        let doc: str = "a = {  # open\n  # b\n  b = 1,  # one\n\n  # c\n  c = [2],\n  # end\n}  # behind\n"
+        assert converted(.Toml, .Toml, doc) == doc
+        assert from_toml(doc) == "a: # open # behind\n  # b\n  b: 1 # one\n  # c\n  c:\n    - 2\n  # end\n"
+        assert converted(.Toml, .Toml, "a = { b.c = 1, # x\n b.d = 2 }\n") == "a = {\n  b = {\n    c = 1,  # x\n    d = 2,\n  },\n}\n"
+        assert converted(.Toml, .Toml, "a = {\n  b = 1,\n}\n") == "a = { b = 1 }\n"
+        // before TOML 1.1 there was no place for them
+        assert converted(.Yaml, .Toml, "a: [{b: 1}, 2]\n") == "a = [{ b = 1 }, 2]\n"
+        assert converted(.Yaml, .Toml, "a:\n  - b: 1 # x\n  - 2\n") == "a = [{ b = 1 }, 2]\n"
     }
 }
 

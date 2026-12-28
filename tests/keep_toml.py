@@ -71,6 +71,27 @@ k=1
 MORE = ['x = [{a = 1}, {b = 2}] # c\ny = 2\n[z]\nw = [{a = 1}]\nv = {b.c = 1, b.d = 2}\n[z.y]\n',
         '"*" = ["a"]\nab = 1\n"a?" = 2\n\n[tool.data]\nmy = ["a"]\n"*" = ["b"]\n[["c*".b]]\nc = 1\n[["c*".b]]\n']
 
+# what TOML 1.1 has
+NEW = """day = 1979-05-27 # day
+open = 07:32
+bits = 0b1010
+[dep]
+serde = { # open
+  # which
+  version = "1.0", # pinned
+
+  # what
+
+  # we need
+  features = ["derive"],
+  old = 1, # gone
+  # end
+} # behind
+last = {
+    a = 1, b = 2 # b
+}
+"""
+
 LIST = "[t] # t\na = [ # open\n  1, # one\n  # two\n  2, # l2\n  # end\n] # close\n\n# foot\n"
 
 # expression, lines that are replaced, lines that come for them
@@ -184,6 +205,27 @@ FILES = [
     ("[a] # h\n# in a\n[b]\nx  = 1\n", '.a head_comment = "new"', "[a] # h\n# new\n[b]\nx  = 1\n"),
     ("y  = 1\n# up\n[a] # h\n# in a\n[b] # i\nx  = 1\n", '.a head_comment = "new"', "y  = 1\n# new\n[a] # h\n[b] # i\nx  = 1\n"),
     ("y  = 1\n# up\n[a] # h\n# in a\n", '.a head_comment = ""', "y  = 1\n[a] # h\n"),
+    *((NEW, expr, NEW.replace(old, new)) for expr, old, new in [
+        (".", "", ""),
+        ('.open += "1h"', "07:32", "08:32"),
+        ('.day = "1980-01-01" | .day tag = "!!timestamp"', "1979-05-27", "1980-01-01"),
+        (".bits += 1", "0b1010", "0b1011"),
+        ('.dep.serde.version = "2"', '"1.0"', '"2"'),
+        ('.dep.serde.features += ["x"]', '"derive"', '"derive", "x"'),
+        ("del(.dep.serde.old)", "  old = 1, # gone\n", ""),
+        ("del(.dep.serde.version)", '  # which\n  version = "1.0", # pinned\n\n', ""),
+        (".dep.serde.new = {'a': [1]}".replace("'", '"'), "# gone\n", "# gone\n  new = { a = [1] },\n"),
+        ('.dep.serde.version line_comment = "x"', "# pinned", "# x"),
+        ('.dep.serde.version line_comment = ""', " # pinned", ""),
+        ('.dep.serde.version head_comment = "x"', "# which", "# x"),
+        ('.dep.serde.features head_comment = "x"', "# what\n\n  # we need", "# x"),
+        ('.dep.serde.features line_comment = "x"', '["derive"],', '["derive"],  # x'),
+        ('.dep.serde.n = 1 | .dep.serde.n line_comment = "c" | .dep.serde.n head_comment = "h"', "# gone\n", "# gone\n  # h\n  n = 1,  # c\n"),
+        ('(.dep.serde.version | key) = "v"', 'version = "1.0"', 'v = "1.0"'),
+        (".dep.serde = 1", NEW[NEW.index("{ # open"):NEW.index(" # behind")], "1"),
+        (".dep.last.b = 3", "b = 2", "b = 3"),
+        (".dep.last.c = 3", "b = 2 # b\n", "b = 2, c = 3 # b\n"),
+    ]),
     ("[[a]]\nx = 1\n\n# second\n[[a]]\nx = 2\n", '.a[1] head_comment = "new"', "[[a]]\nx = 1\n\n# new\n[[a]]\nx = 2\n"),
     ('[p]\nx = ["a"]\n"*" = ["b"]\n\n[q]\ny = 1\n', ".q.y = 2", '[p]\nx = ["a"]\n"*" = ["b"]\n\n[q]\ny = 2\n'),
 ]
@@ -411,7 +453,7 @@ def main():
                     with open(rnd.choice(files), "rb") as f:
                         yield rnd.random(), f.read()
                     continue
-                text = rnd.choice(texts + [MAIN] * 3 + MORE)
+                text = rnd.choice(texts + [MAIN] * 3 + [NEW] * 2 + MORE)
                 if rnd.random() < .4:
                     text = mutate(text, rnd, tokens, notes)
                 yield rnd.random(), other_layout(rnd, text).encode()

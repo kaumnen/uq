@@ -24,7 +24,7 @@ FORMATS = {
     "toml": (
         ['# top\ntitle = "x" # one\nn = 0x1F\nf = 1_000.5\n\n# table\n[a.b]\nd = 1979-05-27T07:32:00Z\nl = [1, "2", [3]]\n\n[[t]]\nk = {x = 1, "y z" = true}\n[[t]]\nk = \'raw\\\'\n',
          'a.b.c = 1\na.b.d = """\nmany\\\n  lines"""\ns = \'\'\'\nraw\n\'\'\'\n[x]\ny = inf\nz = []\n', '[package]\nname = "p"\n\n[package.dep]\nv = { git = "g" }\n'],
-        ["[", "]", "[[", "]]", "{", "}", "=", " = 1\n", ".", ",", '"', "'", '"""', "'''", "\\n", "\\u00e9", "true", "nan", "+", "_", "0b1",
+        ["[", "]", "[[", "]]", "{", "}", "=", " = 1\n", "07:32", "2020-01-01 07:32:00", "{\n  x = 1, # c\n}", ".", ",", '"', "'", '"""', "'''", "\\n", "\\u00e9", "true", "nan", "+", "_", "0b1",
          "2020-01-01", "\n", "é", "\r\n", "a = 1\n", "[a]\n", "#"],
         ["# one\n", "  # two\n", "\n\n", "# three\n\n"], [["-C"]]),
     "hcl": (
@@ -132,6 +132,21 @@ def toml_alike(want, got, about, doc):
     return alike(want, got, about, doc) or ours == theirs or bool(re.search(r"""["'][^"'\n]*[*?][^"'\n]*["']\s*[].=]|[{,][^=,{}\n]*\.[^=,{}\n]*=|=\s*\[\s*\{""", doc))
 
 
+def lua_alike(want, got):
+    """Where uq prints lua in another way than yq on purpose: only numbers that Lua can read, without `+` and `_`"""
+    def common(s):
+        s = re.sub(r"(?<![\w.])[-+]?\.?nan\b", "(0/0)", s, flags=re.I)
+        s = re.sub(r"(?<![\w.])\+?(-?)\.?inf\b", r"(\g<1>1/0)", s, flags=re.I)
+        s = re.sub(r"(?<![\w.])0b[01_]+", lambda m: str(int(m[0], 0)), s)
+        return re.sub(r"(?<=[\da-f])_(?=[\da-f])|(?<![\w.])\+(?=[\d.])", "", s, flags=re.I)
+    return common(want) == common(got)
+
+
+# what yq can't read or write: dates and times without a zone or seconds, comments in inline tables, signs before nan, binary
+# numbers, dates in lua
+ONLY_UQ = re.compile(r'unsupported type Local|extra text: "|got Comment instead|parsing "([-+]nan|-?0b[01_]+)"|lua encoder NYI --( !!timestamp)?$')
+
+
 def ini_alike(want, got):
     """Where uq prints ini in another way than yq on purpose: names and values that would be read as something else get quotes"""
     return re.sub(r'[\s"`]', "", want) == re.sub(r'[\s"`]', "", got)
@@ -168,15 +183,19 @@ def main():
         elif "lua" in (source, target):
             # the same for lua, notes_lua.py checks them
             expr = f'... comments="" | {expr}'
+        elif source == "toml" != target:
+            # they get other places, notes_toml.py checks them
+            expr = f'... comments="" | {expr}'
         return ["-p", source, "-o", target, *args, expr], text
 
     def on_purpose(want, got, about, doc):
         _, source, _, target = about.split()[:4]
         check = hcl_alike if source == "hcl" else toml_alike if "toml" in (source, target) else alike
-        return check(want, got, about, doc) or target == "ini" and ini_alike(want, got) or "sort_keys" in about and has_key_twice(os.path.abspath(sys.argv[1]), doc, source)
+        return check(want, got, about, doc) or target == "ini" and ini_alike(want, got) \
+            or target == "lua" and lua_alike(want, got) or "sort_keys" in about and has_key_twice(os.path.abspath(sys.argv[1]), doc, source)
 
     compare(sys.argv[1], job, seconds, seed, on_purpose,
-            lambda args, text: plain(text) if args[1] == "json" else text)
+            lambda args, text: plain(text) if args[1] == "json" else text, lambda error: ONLY_UQ.search(error.strip()))
 
 
 if __name__ == "__main__":

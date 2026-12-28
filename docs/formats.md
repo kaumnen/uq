@@ -314,6 +314,46 @@ version = "1.0"
 line-length   = 100
 ```
 
+Inline tables can go over several lines and have comments in them. Other formats get the comments too, above and behind the same keys.
+
+```toml deps.toml
+# for the api
+serde = {
+  version = "1.0", # pinned
+  # no std
+  features = ["derive"],
+}
+```
+
+```sh
+uq -o yaml deps.toml
+```
+
+```yaml
+# for the api
+serde:
+  version: "1.0" # pinned
+  # no std
+  features:
+    - derive
+```
+
+Dates and times keep their form, with or without a day, seconds or a time zone. `+` and `-` take durations. Text stays text, `tag` makes a date of it.
+
+```toml shop.toml
+opens = 09:30
+sale = 2026-11-27
+```
+
+```sh
+uq '.opens += "30m" | .sale = "2027-11-26" | .sale tag = "!!timestamp"' shop.toml
+```
+
+```toml
+opens = 10:00
+sale = 2027-11-26
+```
+
 ## HCL
 
 Terraform files and all others in HCL. A block is a map below its type and labels. When there are more with the same type and labels they are a list. If only some blocks of a type have labels, those are in a map in the list.

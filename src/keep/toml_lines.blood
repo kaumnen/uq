@@ -108,7 +108,7 @@ priv fn TomlEdits.widen(d: TomlEdits, x: Toml, r: Row, fresh: Vec<Edit>) -> Row 
         return Row { from: from, to: to }
     }
     let gap: bool = from < r.from || r.from == x.start
-    if gap || to > r.to && x.is_first_pair(r.from, r.to) { Row { from: r.from, to: to } } else { r }
+    if gap || to > r.to && (x.is_first_pair(r.from, r.to) || x.is_opened(r.from)) { Row { from: r.from, to: to } } else { r }
 }
 
 /// Is the text that goes in at `at` one with an empty line at its end?
@@ -128,6 +128,16 @@ priv fn Toml.is_first_pair(x: Toml, from: u64, to: u64) -> bool {
     let j: u64 = x.entry_from(to)
     i > 0 && x.spans.entry(i - 1).value == 0 && x.end_of(i - 1) == from && j < x.spans.entries.len()
         && x.spans.entry(j).value != 0
+}
+
+/// Does the line above `at` end with an open bracket?
+priv fn Toml.is_opened(x: Toml, at: u64) -> bool {
+    if at <= x.start + 1 { return false }
+    let line: u64 = line_start(x.s, at - 1)
+    let mark: u64 = x.mark_from(line)
+    let end: u64 = if x.count_marks(line, at) > 0 { x.spans.comments[mark].at.to_u64() } else { line_end(x.s, line) }
+    let i: u64 = trim_left(x.s, end)
+    i > line && (x.s[i - 1] == '{' || x.s[i - 1] == '[')
 }
 
 // Comments.
@@ -206,12 +216,11 @@ pub fn TomlEdits.note_lines(mut d: TomlEdits, x: Toml, from: u64, to: u64, at: u
     d.k.replace(x.s, first, next_line(x.s, x.spans.comments[end - 1].at.to_u64()), put, VALUE)
 }
 
-/// The comment behind the value of entry `i`.
-pub fn TomlEdits.line_note(mut d: TomlEdits, x: Toml, i: u64, old: u32, new: u32) fails { NoWay } {
+/// The comment behind a value or the comma after it, `from` is where those end.
+pub fn TomlEdits.line_note(mut d: TomlEdits, x: Toml, from: u64, old: u32, new: u32) fails { NoWay } {
     let a: [u8] = x.old.bytes(x.s, x.old.extra(old).line)
     let b: [u8] = x.new.bytes(x.src, x.new.extra(new).line)
     if d.strip || a.eq(b) { return }
-    let from: u64 = x.spans.entry(i).end
     let to: u64 = line_end(x.s, from)
     if x.marks(from, to) != sum_notes(a) { fail NoWay {} }
     let text: std.bytes.Bytes = toml_line_note(b)?

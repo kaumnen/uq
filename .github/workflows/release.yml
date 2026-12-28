@@ -67,6 +67,7 @@ jobs:
           python3 tests/keep_json.py ./uq 20 1
           python3 tests/keep_toml.py ./uq 20 1
           python3 tests/notes_lua.py ./uq 10 1
+          python3 tests/notes_toml.py ./uq 10 1
           python3 tests/fuzz.py ./uq 20 1
           python3 tests/fuzz_query.py ./uq 20 1
           python3 tests/fuzz_formats.py ./uq 20 1
