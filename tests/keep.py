@@ -177,6 +177,11 @@ FILES = [
     ("a:   1\nl:\n  - - x\n# the end\n", ".l += 2", "a:   1\nl:\n  - - x\n  - 2\n# the end\n"),
     ("l:\n# one\n- &a\n  k: 1\n- 2\n", '.l[0] = {"k": 3}', "l:\n# one\n- &a\n  k: 3\n- 2\n"),
     ("m:\n  - - x\n  - - n: 1\n# xyz\n# the end", '.m = [["x"], [{"n": 1}]]', "m:\n  - - x\n  - - n: 1\n# xyz\n# the end"),
+    ("x:\n  a:\n    k:   1\n  # b: 2\ny:   1\n", '.x.a = {"z": 1}', "x:\n  a:\n    z: 1\n  # b: 2\ny:   1\n"),
+    ("x:\n  a:\n    k:   1\n\n  # b: 2\ny:   1\n", ".x.a = 7", "x:\n  a: 7\n\n  # b: 2\ny:   1\n"),
+    ("x:\n  a:\n    k:   1\n    # in a\n# the end", '.x.a.k = {"z": 1}', "x:\n  a:\n    k:\n      z: 1\n    # in a\n# the end"),
+    ("x:\n  l:\n    - m: 1\n    # in x\n# the end\n", '.x.l = [{"m": 1}]', "x:\n  l:\n    - m: 1\n    # in x\n# the end\n"),
+    ("b:   1 # one\na:   1\nb:   2 # two\n", "sort_keys(.)", "a:   1\nb:   1 # one\nb:   2 # two\n"),
     ("args:\n- a\n# - b\n\nx:   1\n", '.args = {"c": 1}', "args:\n  c: 1\n# - b\n\nx:   1\n"),
 ]
 
@@ -231,6 +236,29 @@ def examples(uq):
             print(f"{expr} with \\r\\n\n  want {want!r}\n  got  {got!r}")
     n = len(EXAMPLES) + len(FILES) + len(both)
     print(f"{n - failed} of {n} examples are right")
+    return failed
+
+
+# an edit of the text below, and the comments that have to stay
+BLOCKS = ["a:\n  b:\n    c: 1\n", "a:\n  b:\n    - 1\n    - 2\n", "a:\n  b:\n    - c: 1\n      d: 2\n", "a:\n  b:\n  - 1\n"]
+STAYS = {".a = 5": ["# 0"], '.a = {"b": {"c": 1}}': ["# 0"], "del(.a.b)": ["# 0"], ".a.b = 7": ["# 0", "# 2"],
+         '.a.b = {"n": 1}': ["# 0", "# 2"], '. * {"a": {"b": {"c": 3}}}': ["# 0", "# 2"], "del(.a.b[0])": ["# 0", "# 2"],
+         ".a.b[0] = 5": ["# 0", "# 2"], ".a.b += [3]": ["# 0", "# 2", "# 4", "# 6"], ".new = 1": ["# 0", "# 2", "# 4", "# 6"],
+         "sort_keys(..)": ["# 0", "# 2", "# 4", "# 6"]}
+
+
+def below(uq, rnd, n):
+    """Comments below a block stay when they are not inside of what is replaced."""
+    failed = 0
+    for _ in range(n):
+        lines = [rnd.choice(["", "# 0", "  # 2", "    # 4", "      # 6"]) for _ in range(rnd.randint(1, 3))]
+        text = rnd.choice(BLOCKS) + "\n".join(lines) + rnd.choice(["", "\n", "\nz: 1\n", "\n\nz: 1\n"])
+        expr, stays = rnd.choice(list(STAYS.items()))
+        code, out, _ = edit(uq, [], expr, text.encode())
+        if not code and any(out.decode().count(x) != text.count(x) for x in stays):
+            failed += 1
+            print(f"lost: {expr} on {text!r}\n  {out!r}")
+    print(f"{n - failed} of {n} edits leave the comments below")
     return failed
 
 
@@ -347,7 +375,7 @@ def main():
         sys.exit(__doc__)
     uq, yq = os.path.abspath(sys.argv[1]), os.path.abspath(fetch.yq())
     seconds, seed = float((sys.argv[2:] or ["30"])[0]), int((sys.argv[3:] or ["1"])[0])
-    failed = examples(uq)
+    failed = examples(uq) + below(uq, random.Random(seed), 1000)
     sys.exit(1 if failed + fuzz(uq, yq, seconds, seed, sys.argv[4:]) else 0)
 
 

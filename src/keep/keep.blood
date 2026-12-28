@@ -38,6 +38,11 @@ pub struct Before {
     priv root: u32 = 0
     /// where its `---` is
     priv at: u32 = uq.yaml.NO_POS
+    /// which of `Keep.marks` are in it
+    priv marks_from: u64 = 0
+    priv marks_to: u64 = 0
+    /// the sums of comments that belong to nothing, see `Keep.is_stray`
+    priv strays: Option<std.Set<u64>> = .None
 }
 
 pub struct Keep {
@@ -124,8 +129,10 @@ pub fn Keep.remember(mut k: Keep, mut p: uq.yaml.Parser, t: uq.yaml.Tree, root: 
     b.nodes = k.copy_nodes(t, from)
     b.extras = t.extras.view_of()[extras_from..t.extras.len()].to_vec()
     b.ends = std.mem.take(mut p.ends)
-    k.docs.push(move b)
     let marks: Vec<uq.yaml.Text> = std.mem.take(mut p.marks)
+    b.marks_from = k.marks.len()
+    b.marks_to = b.marks_from + marks.len()
+    k.docs.push(move b)
     k.marks.append_move(move marks)
 }
 
@@ -172,10 +179,11 @@ pub fn Keep.compare(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], i: u64, root: u32
 
 /// Is there still something that had a comment before? Then the expression removed it, and didn't only replace what it was on.
 pub fn Keep.lost_notes(k: Keep, t: uq.yaml.Tree, root: u32) -> bool {
-    let had: std.Set<u64> = std.Set.new()
+    let had: Map<u64, u32> = Map.new()
     for i in 0..k.b.nodes.len() {
-        let x: uq.yaml.Extra = k.extra(k.b.nodes_from + i.to_u32())
-        if x.head.len + x.line.len + x.foot.len > 0 { had.insert(place(k.b.nodes[i])) }
+        let id: u32 = k.b.nodes_from + i.to_u32()
+        let x: uq.yaml.Extra = k.extra(id)
+        if x.head.len + x.line.len + x.foot.len > 0 { had.insert(place(k.b.nodes[i]), id) }
     }
     // only what is above the first document is left
     if had.len() == 0 { return k.gone != 0 && k.starts.len() == 1 }
@@ -184,7 +192,10 @@ pub fn Keep.lost_notes(k: Keep, t: uq.yaml.Tree, root: u32) -> bool {
         let id: u32 = todo[todo.len() - 1]
         todo.truncate(todo.len() - 1)
         let n: uq.yaml.Node = t.nodes[id]
-        if n.pos < uq.yaml.FAR_POS && had.contains(place(n)) { return true }
+        if n.pos < uq.yaml.FAR_POS && had.lookup(place(n)) is .Some(old) {
+            // a new value can be where the first key was
+            if (k.node(old).key == uq.yaml.IS_KEY) == (n.key == uq.yaml.IS_KEY) { return true }
+        }
         let c: u32 = if is_list(n) { n.child } else { 0 }
         while c != 0 { todo.push(c); c = t.nodes[c].next }
     }
