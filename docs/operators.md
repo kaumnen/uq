@@ -202,7 +202,7 @@ age:
 | `pick(["a", "b"])` | only these keys |
 | `omit(["a", "b"])` | all but these keys |
 | `del(.a, .b)` | removes them |
-| `sort_keys(.)`, `sort_keys(..)` | of this map, or of all maps below it too |
+| `sort_keys(.)`, `sort_keys(..)` | of this map, or of all maps below it too, a key that is there twice stays twice |
 | `to_entries`, `from_entries` | to a list of `key` and `value` or back |
 | `with_entries(a)` | runs `a` on each `key` and `value` |
 | `with(.a; b)` | runs `b` on `.a`, gives back the whole document |

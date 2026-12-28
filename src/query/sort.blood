@@ -168,21 +168,10 @@ pub fn Eval.sort_keys(mut e: Eval, map: u32) fails { Unsupported } {
     })
     e.t.nodes[map].child = 0
     let w: Tail = Tail { parent: map }
-    let i: u64 = 0
-    while i < keys.len() {
-        let end: u64 = i + 1
-        while end < keys.len() && e.value(keys[end]).eq(e.value(keys[i])) { end += 1 }
-        // of the same key the last one is taken, as many times as it is there
-        let k: u32 = keys[end - 1]
-        let v: u32 = e.next(k)
-        for _ in i + 1..end {
-            let key: u32 = e.share(k)
-            let value: u32 = e.share(v)
-            e.link(mut w, key)
-            e.link(mut w, value)
-        }
-        e.link(mut w, k)
+    // a key that is there twice stays twice, in the same order
+    for i in 0..keys.len() {
+        let v: u32 = e.next(keys[i])
+        e.link(mut w, keys[i])
         e.link(mut w, v)
-        i = end
     }
 }

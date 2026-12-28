@@ -611,6 +611,14 @@ SPLIT_MERGE = re.compile(r"split_?doc", re.I)
 # with two documents in `ea` `[1]` is `[1, 1]` in yq, and `1 as $x` runs twice
 FIXED_LIST = re.compile(r"\[(?:[-+*/%\s,(){}:\[\]\d$]|(?<=\d)\.\d|\b(?:true|false|null|(?:str)?env|[A-Z_]+)\b|(?<=\$)\w+)+\]|(?:\d|\btrue|\bfalse|\bnull|\$\w+)\)*\s*as\s*\$")
 
+# a key that is there twice stays as it is in uq, yq writes the last one twice
+SORT_KEYS = re.compile(r"sort_?keys", re.I)
+KEY_TWICE = '[.. | select(kind == "map") | keys | length != (map(. tag = "!!str") | unique | length)] | any'
+
+
+def has_key_twice(uq, text, source="yaml"):
+    return "true" in execute(uq, {"flags": f"-p {source} -o yaml", "expr": KEY_TWICE, "doc": text}, HERE)[1]
+
 
 def on_purpose(expr):
     """whether uq reads it differently from yq on purpose"""
@@ -937,7 +945,8 @@ def check(yq, uq, case, timeout=TIMEOUT):
     merged = "<<" in case.doc + case.doc2 + row["expr"] and SPLIT_MERGE.search(row["expr"])
     inner = [m[0][1:-1].replace('\\"', '"') for m in re.finditer(STRING, row["expr"])] if "eval" in row["expr"] else []
     fixed = (case.doc2 or "ea" in case.flags) and any(FIXED_LIST.search(re.sub(STRING, "0", x)) for x in [row["expr"], *inner])
-    return "different on purpose" if kind == "wrong" and (lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
+    sorted_twice = kind == "wrong" and SORT_KEYS.search(row["expr"]) and any(has_key_twice(uq, x) for x in (case.doc, case.doc2, want[1]))
+    return "different on purpose" if kind == "wrong" and (sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
 
 
 def shrink(yq, uq, case, want, got):

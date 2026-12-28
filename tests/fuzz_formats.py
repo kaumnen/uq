@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Compare uq with the real yq on mutated files of all formats: fuzz_formats.py BINARY [SECONDS] [SEED] [FORMAT]"""
-import collections, json, random, re, sys
+import collections, json, os, random, re, sys
 from fuzz import TOKENS, compare, mutate, seeds
+from fuzz_query import has_key_twice
 from jsonc import plain
 from run import alike
 
@@ -166,7 +167,7 @@ def main():
     def on_purpose(want, got, about, doc):
         _, source, _, target = about.split()[:4]
         check = hcl_alike if source == "hcl" else toml_alike if "toml" in (source, target) else alike
-        return check(want, got, about, doc) or target == "ini" and ini_alike(want, got)
+        return check(want, got, about, doc) or target == "ini" and ini_alike(want, got) or "sort_keys" in about and has_key_twice(os.path.abspath(sys.argv[1]), doc, source)
 
     compare(sys.argv[1], job, seconds, seed, on_purpose,
             lambda args, text: plain(text) if args[1] == "json" else text)
