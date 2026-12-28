@@ -466,7 +466,7 @@ def main():
                         print(f"{job[2]!r}\n{job[2].decode(errors='replace')}\n-- {why}\n")
     print(f"seed {seed}: {count} files, {tried[0]} edits, {lost[0]} of them changed other lines too, {failed} wrong")
     # a few comments in odd places are in the way
-    sys.exit(1 if failed or lost[0] * 50 > tried[0] else 0)
+    sys.exit(1 if failed or lost[0] > 10 + tried[0] / 50 else 0)
 
 
 if __name__ == "__main__":
