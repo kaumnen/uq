@@ -14,6 +14,8 @@ pub struct Printer {
     pub colors: bool = false
     /// a JSON file with comments keeps them
     pub notes: bool = false
+    /// the results are files, for `-i` and `--split-exp`
+    pub files: bool = false
 }
 
 pub fn Printer.new() -> Printer { Printer { out: std.bytes.Bytes.with_capacity(1 << 16) } }
@@ -51,8 +53,22 @@ priv fn Printer.whole(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std
     let how: How = o.how()
     how.colors = p.colors
     if p.notes && how.format == Format.Json { how.format = .Jsonc }
+    if p.files || e.is_document(id) { e.check_file(id, how.format)? }
     e.write(id, how, mut p.out)?
     end(mut p, from, o)?
+}
+
+/// Is it all of a document that was read?
+priv fn Eval.is_document(e: Eval, id: u32) -> bool { e.t.nodes[id].parent == 0 && e.origin(id).line != 0 }
+
+/// Lists in TOML and HCL and single rows in CSV can be printed, but they are no files.
+priv fn Eval.check_file(e: Eval, id: u32, format: Format) fails { Bad } {
+    let list: bool = e.kind(id) is .Seq
+    if list && format == Format.Toml { fail Bad { msg: "only a map can be the root of a TOML file" } }
+    if list && format == Format.Hcl { fail Bad { msg: "only a map can be the root of an HCL file" } }
+    if e.kind(id) is .Map && (format == Format.Csv || format == Format.Tsv) {
+        fail Bad { msg: "CSV encoding only works for arrays, got: ${e.tag_name(id)}" }
+    }
 }
 
 /// `-0` ends every result with a NUL and not with a line break.

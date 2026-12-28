@@ -121,6 +121,20 @@ test "hcl edits" {
     }
 }
 
+test "a list from hcl" {
+    provide { Sealed } {
+        let o: Opts = Opts { input: .Hcl, output: .Hcl }
+        let doc: str = "a = [\"x\", var.y]\nb = [\n  1, # one\n  2,\n]\nc \"d\" {\n  e = 1 # e\n}\nc \"d\" {\n  e = 2\n}\n"
+        assert converted_with(o, doc, ".a") == "[\"x\", var.y]\n"
+        assert converted_with(o, doc, ".b") == "[\n  1, # one\n  2,\n]\n"
+        assert converted_with(o, doc, ".c.d") == "[\n  {\n    e = 1 # e\n  },\n  {\n    e = 2\n  },\n]\n"
+        assert converted_with(o, doc, "[.c.d[].e]") == "[\n  1, # e\n  2,\n]\n"
+        assert converted(.Yaml, .Hcl, "- 1\n") == "bad"
+        o.in_place = true
+        assert converted_with(o, doc, ".a") == "bad"
+    }
+}
+
 test "hcl to yaml" {
     provide { Sealed } {
         assert from_hcl(.Yaml, ".", "# a\nb \"c\" { # d\n  e = f.g # h\n  # i\n} # j\nk = [ # l\n  \"m\",\n]\n")

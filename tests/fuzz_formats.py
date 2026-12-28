@@ -143,8 +143,9 @@ def lua_alike(want, got):
 
 
 # what yq can't read or write: dates and times without a zone or seconds, comments in inline tables, signs before nan, binary
-# numbers, dates in lua
-ONLY_UQ = re.compile(r'unsupported type Local|extra text: "|got Comment instead|parsing "([-+]nan|-?0b[01_]+)"|lua encoder NYI --( !!timestamp)?$')
+# numbers, dates in lua, a list from toml, one row of csv
+ONLY_UQ = re.compile(r'TOML encoder expects a mapping|csv encoding only works for arrays, got:|'
+                     r'unsupported type Local|extra text: "|got Comment instead|parsing "([-+]nan|-?0b[01_]+)"|lua encoder NYI --( !!timestamp)?$')
 
 
 def ini_alike(want, got):

@@ -32,7 +32,14 @@ pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) fails
         out.push_byte('\n')
         return
     }
-    if !(n.kind is .Map) { fail uq.Bad { msg: "only a map can be the root of a TOML file" } }
+    if n.kind is .Seq {
+        p.push_above(t, src, id, false, mut out)
+        // tables get a line each
+        if has_tables(t, id, false) { p.long_array(t, src, id, mut out)? } else { p.value(t, src, id, mut out)? }
+        out.push_byte('\n')
+        return
+    }
+    if !(n.kind is .Map) { fail uq.Bad { msg: "TOML can't have aliases" } }
     p.root(t, src, id, mut out)?
 }
 

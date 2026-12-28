@@ -5,10 +5,11 @@ priv fn converted(input: Format, output: Format, doc: str) -> str needs { World,
     converted_with(Opts { input: input, output: output }, doc)
 }
 
-priv fn converted_with(o: Opts, doc: str) -> str needs { World, Posix, std.sys.Stdio } {
+priv fn converted_with(o: Opts, doc: str, expr: str = ".") -> str needs { World, Posix, std.sys.Stdio } {
     let w: Work = Work { e: Eval.new(), p: Printer.new() }
+    w.p.files = o.in_place
     try {
-        w.exp = w.e.parse(".")?
+        w.exp = w.e.parse(expr)?
         w.e.files.push("x")
         w.e.opts = o.clone()
         file(mut w, std.slice.to_vec(doc), 0, o)?

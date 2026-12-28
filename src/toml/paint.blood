@@ -6,12 +6,13 @@ priv const GREEN: str = "\x1b[32m"
 priv const PINK: str = "\x1b[95m"
 priv const CYAN: str = "\x1b[36m"
 
-pub fn paint(b: [u8], mut out: std.bytes.Bytes) {
+/// `value` is for a single one, it has no headers.
+pub fn paint(b: [u8], value: bool, mut out: std.bytes.Bytes) {
     let i: u64 = 0
     while i < b.len {
         let c: u8 = b[i]
         let from: u64 = i
-        if c == '[' && starts_line(b, i) {
+        if c == '[' && !value && starts_line(b, i) {
             i = header_end(b, i)
             out.push_str("\x1b[33;1m")
             out.push_bytes(b[from..i])

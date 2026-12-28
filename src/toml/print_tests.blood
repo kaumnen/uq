@@ -23,11 +23,29 @@ test "toml pairs stay out of the tables" {
     }
 }
 
+test "a list from toml" {
+    provide { Sealed } {
+        let o: Opts = Opts { input: .Toml, output: .Toml }
+        let doc: str = "n = 0\n# a\na = [1, [\"b\"], { c = 07:32 }]\nd = [\n  1, # one\n  # two\n  2\n]\n# t\n[[t]] # h\nx = 1\n[[t]]\ny.z = []\n"
+        assert converted_with(o, doc, ".a") == "# a\n[1, [\"b\"], { c = 07:32 }]\n"
+        assert converted_with(o, doc, ".d") == "[\n  1,  # one\n  # two\n  2,\n]\n"
+        assert converted_with(o, doc, ".t") == "[\n  # t\n  { x = 1 },  # h\n  { y = { z = [] } },\n]\n"
+        assert converted_with(o, doc, "[2, \"x\"], []") == "[2, \"x\"]\n[]\n"
+        // no TOML file can be one
+        assert converted(.Yaml, .Toml, "- 1\n") == "bad"
+        o.in_place = true
+        assert converted_with(o, doc, ".a") == "bad"
+    }
+}
+
 test "toml in color" {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    toml.paint("[a]\nb = [-1e-5, true] # c\n\"d\" = \"\\\"\"\n", mut out)
+    toml.paint("[a]\nb = [-1e-5, true] # c\n\"d\" = \"\\\"\"\n", false, mut out)
     assert out.into_str_lossy().replace("\x1b", "^") ==
         "^[33;1m[a]^[0;22m\n^[36mb^[0m = [^[95m-1e-5^[0m, ^[95mtrue^[0m] ^[90m# c^[0m\n^[32m\"d\"^[0m = ^[32m\"\\\"\"^[0m\n"
+    out = std.bytes.Bytes.new()
+    toml.paint("[\n  [1],\n]\n", true, mut out)
+    assert out.into_str_lossy().replace("\x1b", "^") == "[\n  [^[95m1^[0m],\n]\n"
 }
 
 test "toml stays what it was" {

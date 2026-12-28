@@ -314,6 +314,20 @@ version = "1.0"
 line-length   = 100
 ```
 
+A list prints as a list.
+
+```sh
+uq .project.dependencies pyproject.toml
+```
+
+```toml
+[
+  "httpx>=0.27",  # api
+  "rich",
+  "attrs",
+]
+```
+
 Inline tables can go over several lines and have comments in them. Other formats get the comments too, above and behind the same keys.
 
 ```toml deps.toml

@@ -74,7 +74,7 @@ def compare(binary, job, seconds, seed, alike=alike, for_yq=lambda args, text: t
                 if kind == "wrong" and want[0] == got[0]:
                     texts = [x[1].decode("utf-8", "replace") for x in (want, got)]
                     kind = "different on purpose" if alike(*texts, " ".join(args), text) else kind
-                elif kind == "wrong" and not got[0] and only_uq(want[2].decode("utf-8", "replace")):
+                if kind == "wrong" and got[0] in (0, want[0]) and only_uq(want[2].decode("utf-8", "replace")):
                     kind = "different on purpose"
                 count[kind] += 1
                 if kind == "wrong":

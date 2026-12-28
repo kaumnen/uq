@@ -43,20 +43,20 @@ pub fn Eval.write_hcl(e: Eval, id: u32, colors: bool, mut out: std.bytes.Bytes) 
         out.push_byte('\n')
         return
     }
-    if !(e.kind(id) is .Map) { fail Bad { msg: "HCL needs a map at the top" } }
     let from_hcl: bool = e.opts.input == Format.Hcl
     let (from, to) = if from_hcl { e.hcl_part(id) } else { (0u64, 0u64) }
     let w: HclWriter = HclWriter { l: HclLines.new(), s: HclScan.new(e.src.view_of()[from..to].to_vec()), base: from }
     w.crlf = has_only_crlf(w.s.src)
     let x: yaml.Extra = e.t.extra(id)
     w.notes(e, x.head)?
-    if from_hcl && x.head.len > 0 { w.l.empty_lines(1) }
-    let end: u64 = w.body(e, id, true)?
+    let list: bool = !(e.kind(id) is .Map)
+    if from_hcl && x.head.len > 0 && !list { w.l.empty_lines(1) }
+    let end: u64 = if list { w.value(e, id, false, yaml.Text {})? } else { w.body(e, id, true)? }
     w.gap(w.note_pos(e, x.foot))
     w.notes(e, x.foot)?
     w.l.fresh()
     // empty lines at the end of the file
-    if end > 0 && to == e.src.len() && w.byte(to - 1) == '\n' {
+    if end > 0 && !list && to == e.src.len() && w.byte(to - 1) == '\n' {
         w.close(end, 0)
         if w.s.at_end() { w.gap(to) }
     }
@@ -618,6 +618,8 @@ priv fn HclWriter.list(mut w: HclWriter, e: Eval, id: u32, open: yaml.Text) -> u
         k = e.next(k)
     }
     let split: bool = w.breaks_after(e.t.nodes[id].pos, '[', many)
+    // a new one can have items from other places
+    let known: bool = w.byte(e.t.nodes[id].pos.to_u64()) == '['
     let end: u64 = 0
     w.l.bracket("[", 1)
     w.line_note(e, open)?
@@ -628,10 +630,11 @@ priv fn HclWriter.list(mut w: HclWriter, e: Eval, id: u32, open: yaml.Text) -> u
     while k != 0 {
         let x: yaml.Extra = e.t.extra(k)
         let pos: u32 = e.t.nodes[k].pos
-        let own: bool = x.head.len > 0 || (if w.has(pos.to_u64()) { w.starts_line(pos.to_u64()) } else { split })
+        let own: bool = x.head.len > 0 || (if known && w.has(pos.to_u64()) { w.starts_line(pos.to_u64()) } else { split })
         if own { w.heads(e, [k], pos)? } else if k != e.first(id) { w.l.space() }
         if k == e.first(id) { apart = own }
         end = w.value(e, k, true, yaml.Text {})?
+        if !known { end = 0 }
         let next: u32 = e.next(k)
         let comma: bool = next != 0 || apart
         if next == 0 && end > 0 {

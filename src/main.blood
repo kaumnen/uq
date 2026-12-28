@@ -328,6 +328,7 @@ priv fn start(args: Vec<str>) needs { World, std.sys.Stdio, Posix, std.os.Libc }
     w.e.opts = o.clone()
     if o.split != "" { w.split = w.e.parse(o.split)? }
     w.p.colors = wants_colors(o)
+    w.p.files = o.in_place || o.split != ""
     // old Windows consoles print the codes as text without this
     if w.p.colors { let _: bool = std.sys.enable_vt_if_console(1) }
     let expr: str = if !o.pretty { o.expr.clone() } else if o.expr == "" { PRETTY.clone() } else { "${o.expr} | $PRETTY" }

@@ -144,6 +144,10 @@ def read_toml(out, tmp, data):
         raise Invalid(str(e))
 
 
+def read_toml_list(out, tmp, data):
+    return read_toml(b"x = " + out, tmp, {"x": list(data.values())})
+
+
 def read_hcl(out, tmp, data):
     with open(f"{tmp}/x.tfvars", "wb") as f:
         f.write(out)
@@ -152,6 +156,10 @@ def read_hcl(out, tmp, data):
     ask = "base64encode(jsonencode({" + ", ".join(f"{k} = var.{k}" for k in data) + "}))"
     got = call([terraform(), "console", "-no-color", "-var-file=x.tfvars"], ask.encode() + b"\n", tmp)
     return json.loads(base64.b64decode(got.decode().strip().strip('"'))), data
+
+
+def read_hcl_list(out, tmp, data):
+    return read_hcl(b"x = " + out, tmp, {"x": list(data.values())})
 
 
 def read_xml(out, tmp, data):
@@ -260,7 +268,9 @@ FORMATS = {
     "yaml -P": ("yaml", read_yaml, None, tree(KEYS), '... style = ""'),
     "kyaml": ("kyaml", read_yaml, None, tree(KEYS), "."),
     "toml": ("toml", read_toml, None, tree(KEYS, null=False), "."),
+    "toml list": ("toml", read_toml_list, None, tree(KEYS, null=False), "[.[]]"),
     "hcl": ("hcl", read_hcl, None, lambda rnd: without(tree(KEYS)(rnd)), '(.. | select(kind == "map")) style = "flow"'),
+    "hcl list": ("hcl", read_hcl_list, None, lambda rnd: without(tree(KEYS)(rnd)), "[.[]]"),
     "xml": ("xml", read_xml, "xmllint", lambda rnd: without(tree(NAMES)(rnd)), '{"r": .}'),
     "csv": ("csv", read_csv, None, table, "."),
     "tsv": ("tsv", read_tsv, None, table, "."),
