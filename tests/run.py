@@ -43,6 +43,19 @@ def execute(binary, case, examples, timeout=20):
 FLAT = "(csv|tsv|xml|props|ini|sh)"
 
 
+def props_alike(want, got):
+    """Where uq has comments in properties that yq doesn't: below the last key. Those over several lines and behind a value get
+    lines of their own"""
+    def parts(s):
+        s = re.sub(r"\x1b\[\d*m", "", s)
+        lines = [x for x in re.sub(r"<!--.*?-->", lambda m: "\n# " + m[0][4:-3].replace("\n", "\n# ") + "\n", s, flags=re.S).split("\n") if x.strip()]
+        note = re.compile(r"\s*#")
+        return [x for x in lines if not note.match(x)], re.sub(r"[#\s]", "", "".join(x for x in lines if note.match(x)))
+
+    (ours, more), (theirs, notes) = parts(got), parts(want)
+    return ours == theirs and more.startswith(notes)
+
+
 def alike(want, got, about, doc):
     """Whether two outputs differ only where uq means to: text like `no` or `22:22` gets quotes, decimals no exponent,
     numbers from json keep their digits and null has no text in csv and others. `about` has the flags and the expression,
@@ -56,7 +69,7 @@ def alike(want, got, about, doc):
     def without_null(s):
         return re.sub(r"""\s+|\\n|["'\\]|~|null""", "", common(s), flags=re.I)
 
-    if common(want) == common(got):
+    if common(want) == common(got) or "props" in about and props_alike(common(want), common(got)):
         return True
     # `!!null x` has a text too, what comes after a pipe can look at it
     odd = "!!null" in doc or re.search(FLAT + r".*\|[^=]", about)

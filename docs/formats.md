@@ -18,7 +18,7 @@ uq picks the format by the name of the first file and prints the same one. `-p` 
 | [base64 and URI](#base64-and-uri) | `base64`, `base64url`, `uri` | | ✓ | ✓ | | |
 | [shell](#shell) | `shell`, `s` | | | ✓ | | |
 
-- **comments**: they are still there when uq writes the same format. Lua files lose them, also with `-i`. Properties files lose those below the last key.
+- **comments**: they are still there when uq writes the same format. Lua files lose them, also with `-i`.
 - **exact edits**: `-i` changes only what it has to, see [Editing a file](#editing-a-file). In the other formats it writes the whole file again.
 
 Null is an empty value in CSV, XML, INI, properties and shell. TOML leaves the key out.

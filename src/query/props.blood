@@ -5,7 +5,7 @@ namespace uq
 priv struct Prop {
     priv key: yaml.Text
     priv value: yaml.Text = yaml.Text {}
-    /// comments before it, without `#`
+    /// comments before it
     priv note: yaml.Text = yaml.Text {}
     priv has_note: bool = false
 }
@@ -14,6 +14,8 @@ priv struct Prop {
 priv struct Props {
     priv list: Vec<Prop> = []
     priv places: Map<Vec<u8>, u32> = Map.new()
+    /// comments below the last key
+    priv below: yaml.Text = yaml.Text {}
 }
 
 /// The place of `key` in the list, it gets added when it is new.
@@ -80,18 +82,50 @@ pub fn Eval.write_props(mut e: Eval, id: u32, quote: bool, mut out: std.bytes.By
         if x.key.len == 0 { continue }
         if x.note.len > 0 {
             if out.len() > from { out.push_byte('\n') }
-            out.push_byte('#')
-            let b: [u8] = e.text(x.note)
-            for k in 0..b.len {
-                out.push_byte(b[k])
-                if b[k] == '\n' { out.push_str("# ") }
-            }
-            out.push_byte('\n')
+            out.push_bytes(e.text(x.note))
         }
         put_prop(e.text(x.key), " :=#!", mut out)
         out.push_str(if e.opts.props_between == "" { " = " } else { e.opts.props_between })
         put_prop(e.text(x.value), "", mut out)
         out.push_byte('\n')
+    }
+    let below: std.bytes.Bytes = std.bytes.Bytes.new()
+    e.end_notes(id, 0, mut below)
+    if below.len() > 0 && out.len() > from { out.push_byte('\n') }
+    out.push_bytes(below.view_of())
+}
+
+/// The comments below the last value in `id`.
+priv fn Eval.end_notes(e: Eval, id: u32, depth: u32, mut out: std.bytes.Bytes) {
+    if depth > 500 || e.kind(id) is .Scalar || e.kind(id) is .Alias { return }
+    let last: u32 = 0
+    let key: u32 = 0
+    let k: u32 = e.first(id)
+    while k != 0 {
+        key = k
+        last = if e.kind(id) is .Map { e.next(k) } else { k }
+        k = e.next(last)
+    }
+    if last != 0 {
+        e.end_notes(last, depth + 1, mut out)
+        if e.kind(last) is .Scalar || e.kind(last) is .Alias { put_hash_lines(e.text(e.t.extra(last).foot), mut out) }
+        if key != last { put_hash_lines(e.text(e.t.extra(key).foot), mut out) }
+    }
+    put_hash_lines(e.text(e.t.extra(id).foot), mut out)
+}
+
+/// A comment, every line gets a `#` when it has none.
+priv fn put_hash_lines(b: [u8], mut out: std.bytes.Bytes) {
+    // empty lines at the end are not part of it
+    let len: u64 = b.len
+    while len > 0 && b[len - 1] == '\n' { len -= 1 }
+    let at: u64 = 0
+    while at < len {
+        let end: u64 = std.bytes.find_byte(b, at, len, '\n')
+        if at == end { out.push_byte('#') } else if b[at] != '#' { out.push_str("# ") }
+        out.push_bytes(b[at..end])
+        out.push_byte('\n')
+        at = end + 1
     }
 }
 
@@ -156,19 +190,13 @@ priv fn Eval.set_prop(mut e: Eval, mut p: Props, id: u32, key: u32, quote: bool,
     e.check_refs(p, p.list[i], mut work)?
 }
 
-/// Comments of a key and its value, without the first `#` of each.
+/// Comments of a key and its value, each on its own lines.
 priv fn Eval.prop_note(mut e: Eval, id: u32, key: u32) -> yaml.Text {
     if e.t.nodes[id].extra == 0 && e.t.nodes[key].extra == 0 { return yaml.Text {} }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let mine: yaml.Extra = e.t.extra(id)
     let theirs: yaml.Extra = e.t.extra(key)
-    let parts: [yaml.Text; 4] = [theirs.head, theirs.line, mine.head, mine.line]
-    for i in 0..4u64 {
-        let x: [u8] = e.text(parts[i])
-        let pound: u64 = std.bytes.find_byte(x, 0, x.len, '#')
-        b.push_bytes(x[0..pound])
-        b.push_bytes(x[std.num.min(pound + 1, x.len)..x.len])
-    }
+    for x in [theirs.head, theirs.line, mine.head, mine.line] { put_hash_lines(e.text(x), mut b) }
     if b.len() == 0 { yaml.Text {} } else { e.t.keep(b.view_of()) }
 }
 
@@ -235,7 +263,6 @@ priv fn read_prop_lines(b: [u8], mut p: Props, mut t: yaml.Tree) fails { Bad } {
             i += 1
             while i < b.len && is_prop_space(b[i]) { i += 1 }
             let end: u64 = std.bytes.find_byte2(b, i, b.len, '\n', '\r')
-            // a comment in the last line needs a line break to count, but nothing comes after it anyway
             if has_note { notes.push_byte('\n') }
             has_note = true
             while i < end { i += push_char(mut notes, b, i) }
@@ -258,10 +285,25 @@ priv fn read_prop_lines(b: [u8], mut p: Props, mut t: yaml.Tree) fails { Bad } {
             } else { i = push_prop_char(b, i, mut buf)? }
         }
         p.list[at].value = t.keep(buf.view_of())
-        if has_note { p.list[at].note = t.keep(notes.view_of()); p.list[at].has_note = true }
+        if has_note { p.list[at].note = keep_notes(notes, mut t); p.list[at].has_note = true }
         notes.clear()
         has_note = false
     }
+    if has_note { p.below = keep_notes(notes, mut t) }
+}
+
+/// Lines without `#` as a comment.
+priv fn keep_notes(b: std.bytes.Bytes, mut t: yaml.Tree) -> yaml.Text {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at <= b.len() {
+        let end: u64 = std.bytes.find_byte(b.view_of(), at, b.len(), '\n')
+        if at > 0 { out.push_byte('\n') }
+        out.push_str(if at == end { "#" } else { "# " })
+        out.push_bytes(b.view_range(at, end))
+        at = end + 1
+    }
+    t.keep(out.view_of())
 }
 
 /// Adds the character at `i`, which may be an escape, and gives where the next one is.
@@ -303,6 +345,7 @@ pub fn Eval.read_props(mut e: Eval, b: [u8], brackets: bool) -> Option<u32> need
         e.assign_prop(mut x, root, p.list[i], brackets)?
         e.pool.truncate(mark)
     }
+    if p.below.len > 0 { e.t.set_extra(root, yaml.Extra { foot: p.below }) }
     .Some(root)
 }
 
@@ -312,13 +355,7 @@ priv fn Eval.assign_prop(mut e: Eval, mut spots: Spots, root: u32, x: Prop, brac
         let last: Step = steps[steps.len() - 1]
         let name: yaml.Text = if last.is_int { e.int_text(last.num) } else { last.text }
         let key: u32 = e.t.add(yaml.Node { tag: yaml.TAG_STR, text: name })
-        if x.note.len > 0 {
-            let b: std.bytes.Bytes = std.bytes.Bytes.new()
-            b.push_str("# ")
-            b.push_bytes(e.text(x.note))
-            let head: yaml.Text = e.t.keep(b.view_of())
-            e.t.set_extra(key, yaml.Extra { head: head })
-        }
+        e.t.set_extra(key, yaml.Extra { head: x.note })
         // without a place for its comment the property is dropped
         try { e.assign_at(mut spots, root, steps, key, WITH_KEYS | NO_VALUES)? } catch {
             Bad { .. } => return

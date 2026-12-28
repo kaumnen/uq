@@ -94,6 +94,16 @@ test "properties" {
     }
 }
 
+test "comments in properties" {
+    provide { Sealed } {
+        let props: str = "# one\n#\n# two\na = 1\n\n# in\nb = 2\n\n# end\n# last\n"
+        assert converted(.Props, .Props, props) == props
+        assert converted(.Props, .Yaml, "a = 1\n! end") == "a: \"1\"\n# end\n"
+        assert converted(.Props, .Props, "# only\n#\n") == "# only\n#\n"
+        assert converted(.Yaml, .Props, "a: 1\nb:\n  # x\n  # y\n  c: 2 # l\n  # in\n# end\n") == "a = 1\n\n# x\n# y\n# l\nb.c = 2\n\n# in\n# end\n"
+    }
+}
+
 test "properties with many keys" {
     provide { Sealed } {
         let props: str = ""
