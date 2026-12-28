@@ -613,7 +613,7 @@ FIXED_LIST = re.compile(r"\[(?:[-+*/%\s,(){}:\[\]\d$]|(?<=\d)\.\d|\b(?:true|fals
 
 # a key that is there twice stays as it is in uq, yq writes the last one twice
 SORT_KEYS = re.compile(r"sort_?keys", re.I)
-KEY_TWICE = '[.. | select(kind == "map") | keys | length != (map(. tag = "!!str") | unique | length)] | any'
+KEY_TWICE = '[.. | select(kind == "map") | keys | length != (map(((select(kind == "alias") | alias) // .) | . tag = "!!str") | unique | length)] | any'
 
 
 def has_key_twice(uq, text, source="yaml"):
