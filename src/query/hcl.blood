@@ -662,10 +662,12 @@ priv fn HclWriter.object(mut w: HclWriter, e: Eval, id: u32, open: yaml.Text) ->
     w.l.bracket("{", 1)
     w.line_note(e, open)?
     if k == 0 { w.foot(e, id)? }
+    // the last pair has its comma
+    let comma: bool = false
     while k != 0 {
         let pos: u32 = e.t.nodes[k].pos
         let own: bool = split || e.t.extra(k).head.len > 0 || (w.has(pos.to_u64()) && w.starts_line(pos.to_u64()))
-        if own { w.heads(e, [k, e.next(k)], pos)? } else if k == e.first(id) { w.l.space() } else { w.l.comma() }
+        if own { w.heads(e, [k, e.next(k)], pos)? } else if k == e.first(id) || comma { w.l.space() } else { w.l.comma() }
         w.key(e, k)?
         let colon: u64 = w.colon_after(e, k)
         if colon > 0 {
@@ -674,6 +676,7 @@ priv fn HclWriter.object(mut w: HclWriter, e: Eval, id: u32, open: yaml.Text) ->
             w.l.put(" ")
         } else if own { w.l.sign() } else { w.l.put(" = ") }
         end = w.pair_value(e, k, own)?
+        comma = own && end > 0 && w.byte(end) == ','
         w.foot(e, k)?
         k = e.next(e.next(k))
     }

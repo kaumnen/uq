@@ -219,6 +219,13 @@ test "where hcl values are" {
     }
 }
 
+test "a comma between pairs that start on a later line" {
+    provide { Sealed } {
+        assert edited(".", "a = { a = 1\n  b = 1, c = 2\n}\n") == "a = { a = 1\nb = 1, c = 2 }\n"
+        assert edited("del(.a.c)", "a = { a = 1\n  b = 1, c = 2, d = 3\n}\n") == "a = { a = 1\nb = 1, d = 3 }\n"
+    }
+}
+
 test "maps with and without =" {
     provide { Sealed } {
         // an empty one stays what it was
