@@ -818,6 +818,7 @@ priv fn fits_hcl(raw: [u8], b: [u8], style: u8) -> bool {
 
 /// Adds text that can have `${ .. }`. Code stays as it is, a `${` that starts none gets escaped.
 priv fn push_hcl_template(b: [u8], quoted: bool, mut out: std.bytes.Bytes) {
+    if std.bytes.find_byte2(b, 0, b.len, '$', '%') == b.len { return escape_hcl(b, quoted, mut out) }
     let s: HclScan = HclScan.new(b.to_vec())
     let whole: bool = s.is_template()
     // where code is, and `$${` and `%%{`

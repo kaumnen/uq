@@ -22,6 +22,11 @@ test "new lines go in as far as the others" {
     assert merged("a {\n    b=1\n}\n", old, new) == "a {\n    b=1\n    c = {\n        d = 2\n    }\n}\n"
 }
 
+test "text with tabs says nothing about the indentation" {
+    let text: str = "t = <<-X\n\t\tb\n\t\tc\nX\n"
+    assert merged("a {\n\tb=1\n}\n$text", "a {\n  b = 1\n}\n$text", "a {\n  b = 1\n  c = 2\n}\n$text") == "a {\n\tb=1\n\tc = 2\n}\n$text"
+}
+
 test "a new column for = is only for lines that had the old one" {
     let old: str = "a = 1\nb = 2\n"
     let new: str = "a   = 1\nb   = 2\nccc = 3\n"

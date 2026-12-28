@@ -93,8 +93,6 @@ priv fn Toml.pair_notes(x: Toml, a: Vec<Kid>, b: Vec<Kid>) -> Vec<u64> {
 
 /// For every item of `b` which one of `a` it was, and are they still the same nodes?
 pub fn Toml.pair_items(x: Toml, a: Vec<Kid>, b: Vec<Kid>) -> (Vec<u64>, bool) fails { NoWay } {
-    let v: Vec<u64> = item_sums(x.old, x.s, a)?
-    let w: Vec<u64> = item_sums(x.new, x.src, b)?
     let out: Vec<u64> = std.Vec.filled(b.len(), NOWHERE)
     let c: Changed = Changed { gone: std.Vec.filled(a.len(), true), added: std.Vec.filled(b.len(), true) }
     let ids: Map<u32, u64> = Map.new()
@@ -109,6 +107,9 @@ pub fn Toml.pair_items(x: Toml, a: Vec<Kid>, b: Vec<Kid>) -> (Vec<u64>, bool) fa
         c.added[i] = false
         known = true
     }
+    if known && !out.contains(NOWHERE) { return (out, true) }
+    let v: Vec<u64> = item_sums(x.old, x.s, a)?
+    let w: Vec<u64> = item_sums(x.new, x.src, b)?
     if !known {
         // the expression made copies, their comments tell where they come from
         out = x.pair_notes(a, b)

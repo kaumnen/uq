@@ -168,19 +168,27 @@ priv fn HclLines.pad(mut l: HclLines, n: u64) { for _ in 0..n { l.out.push_byte(
 
 /// Adds `b` the way it is between quotes, with everything in it as text. A heredoc has no backslashes.
 pub fn escape_hcl(b: [u8], quoted: bool, mut out: std.bytes.Bytes) {
+    // where the part starts that needs no change
+    let from: u64 = 0
     for i in 0..b.len {
         let c: u8 = b[i]
-        if (c == '$' || c == '%') && i + 1 < b.len && b[i + 1] == '{' { out.push_byte(c) }
-        if !quoted { out.push_byte(c); continue }
+        let double: bool = (c == '$' || c == '%') && i + 1 < b.len && b[i + 1] == '{'
+        let odd: bool = quoted && (c < ' ' || c == '"' || c == '\\' || c == 127)
+        if !double && !odd { continue }
+        out.push_bytes(b[from..i])
+        from = i
+        if double { out.push_byte(c); continue }
+        from += 1
         match c {
             '\n' => out.push_str("\\n")
             '\r' => out.push_str("\\r")
             '\t' => out.push_str("\\t")
             '"' => out.push_str("\\\"")
             '\\' => out.push_str("\\\\")
-            _ => if c < ' ' || c == 127 { out.push_str("\\u"); out.push_hex(c.to_u64(), 4, .Lower) } else { out.push_byte(c) }
+            _ => { out.push_str("\\u"); out.push_hex(c.to_u64(), 4, .Lower) }
         }
     }
+    out.push_bytes(b[from..])
 }
 
 /// All letters that can be in a name but the common ones, filled when they are needed.

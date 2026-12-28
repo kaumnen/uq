@@ -359,9 +359,9 @@ pub fn lost_text(names: Vec<str>) -> str {
 /// What `-i` writes: the old text with the edits in it, or all that was printed.
 priv fn new_text(mut w: Work, o: Opts) -> std.bytes.Bytes needs { World, Posix } fails { Bad, Unsupported } {
     if std.mem.take(mut w.edited) is .Some(b) { return b }
-    if w.before is .Some(old) { if by_rows(w.e.src, old.view_of(), w.p.out.view_of(), o) is .Some(b) { w.keep.put_cr(mut b); return b } }
     // nothing but empty lines
     if w.by_rows && w.docs == 0 && w.p.out.len() == 0 { return copy_of(w.e.src) }
+    if std.mem.take(mut w.before) is .Some(old) { if by_rows(mut w, old, o) is .Some(b) { w.keep.put_cr(mut b); return b } }
     let text: Option<std.bytes.Bytes> = if !w.keep.on { .None } else if is_json(o.input) { w.keep.finish_json(w.e.src.view_range(0, w.first)) }
         else { w.keep.finish(w.e.src.view_range(0, w.first), o.header) }
     let all: std.bytes.Bytes = match text {
@@ -378,19 +378,33 @@ priv fn copy_of(b: [u8]) -> std.bytes.Bytes {
     out
 }
 
-/// The file with the lines that changed, or `.None` when that is not the same as `new`.
-priv fn by_rows(file: [u8], old: [u8], new: [u8], o: Opts) -> Option<std.bytes.Bytes> needs { World } {
-    let mark: [u8] = if std.bytes.starts_with(file, "\u{feff}") { file[0..3] } else { file[0..0] }
-    if old.eq(new) { return .Some(copy_of(file)) }
-    let want: (keep.Sum, std.bytes.Bytes) = read_back(new, o) ?? { return .None }
+/// The file with the lines that changed, or `.None` when that is not the same as what was printed.
+priv fn by_rows(mut w: Work, old: [u8], o: Opts) -> Option<std.bytes.Bytes> needs { World } {
+    let src: Vec<u8> = std.mem.take(mut w.e.src)
+    let new: [u8] = w.p.out.view_of()
+    let start: u64 = if std.bytes.starts_with(src.view_of(), "\u{feff}") { 3 } else { 0 }
+    let file: [u8] = src.view_range(start, src.len())
+    if old.eq(new) { return .Some(copy_of(src)) }
+    let mark: std.bytes.Bytes = copy_of(src.view_range(0, start))
+    // nothing in it has another layout
+    if old.eq(file) { mark.push_bytes(new); return .Some(mark) }
     for own in [true, false] {
-        let b: std.bytes.Bytes = std.bytes.Bytes.new()
-        b.push_bytes(mark)
-        b.push_bytes(keep.merge_rows(file[mark.len..file.len], old, new, keep.How { own: own, text: o.input == Format.Nested }).view_of())
-        let got: (keep.Sum, std.bytes.Bytes) = read_back(b.view_of(), o) ?? { continue }
-        if got.0.same(want.0) && keep.same_rows(got.1.view_of(), new, o.input == Format.Nested) { return .Some(b) }
+        let b: std.bytes.Bytes = copy_of(mark)
+        b.push_bytes(keep.merge_rows(file, old, new, keep.How { own: own, text: o.input == Format.Nested }).view_of())
+        let got: (u32, std.bytes.Bytes) = read_back(mut w.e, b.view_of(), o) ?? { continue }
+        if got.1.view_of().eq(new) { return .Some(b) }
+        // the empty lines can be others
+        if !keep.same_rows(got.1.view_of(), new, o.input == Format.Nested) { continue }
+        let sum: keep.Sum = sum_of(w.e, got.0) ?? { continue }
+        let want: (u32, std.bytes.Bytes) = read_back(mut w.e, new, o) ?? { return .None }
+        if sum_of(w.e, want.0) is .Some(x) { if x.same(sum) { return .Some(b) } }
     }
     .None
+}
+
+priv fn sum_of(e: Eval, root: u32) -> Option<keep.Sum> {
+    let sum: keep.Sum = keep.Sum.new()
+    if sum.add(e.t, e.src, root, 0) { .Some(sum) } else { .None }
 }
 
 /// The TOML file with only what the expression changed, or `.None` when that is not possible. `id` is what it made.
@@ -436,24 +450,22 @@ priv fn read_toml(mut e: Eval, b: [u8]) -> (u32, toml.Spans) needs { World } fai
     (root, move read.1)
 }
 
-/// Reads a text again: the sum of all in it, and how it is printed.
-priv fn read_back(b: [u8], o: Opts) -> Option<(keep.Sum, std.bytes.Bytes)> needs { World } {
-    let e: Eval = Eval.new()
-    e.opts = o.clone()
+/// Reads a text and prints it again, gives the root in `e` and what was printed.
+priv fn read_back(mut e: Eval, b: [u8], o: Opts) -> Option<(u32, std.bytes.Bytes)> needs { World } {
+    e.clear(false)
     e.src = b.to_vec()
     e.t.expect(b.len)
     let p: Printer = Printer.new()
-    let sum: keep.Sum = keep.Sum.new()
+    p.out.reserve(b.len)
     try {
         let .Some(root) = e.read(o.input, yaml.Text { at: 0, len: b.len.to_u32() }, true)? else { return .None }
         e.set_origin(root, yaml.Origin { line: 1 })
-        if !sum.add(e.t, e.src, root, 0) { return .None }
         p.node(mut e, root, o)?
+        .Some((root, p.out))
     } catch {
-        Bad { .. } => return .None
-        Unsupported { .. } => return .None
+        Bad { .. } => .None
+        Unsupported { .. } => .None
     }
-    .Some((sum, p.out))
 }
 
 /// Everything but `uq mcp`.

@@ -188,7 +188,7 @@ pub fn Toml.is_right(x: Toml, move b: Vec<u8>, move t: uq.yaml.Tree, move spans:
     if x.untouched && y.s.view_of().eq(x.s) { return true }
     if y.old.nodes[root].child == 0 && !(x.new.nodes[x.root].kind is .Map) { return true }
     try { y.find_spots()? } catch { NoWay {} => return false }
-    x.matches(y, y.old, root, 0, x.root, 0)
+    toml_alike(y.old, y.s, root, x.new, x.src, x.root, false, 0) || x.matches(y, y.old, root, 0, x.root, 0)
 }
 
 /// The sums of the new comments that have no place in `b`.
@@ -224,14 +224,29 @@ pub fn Toml.is_same_node(x: Toml, old: u32, new: u32) -> bool {
 /// What is in a map or list. Keys with null are not in the file.
 priv fn toml_kids(t: uq.yaml.Tree, s: [u8], id: u32) -> Vec<Kid> {
     let out: Vec<Kid> = []
-    let map: bool = t.nodes[id].kind is .Map
-    let c: u32 = if is_list(t.nodes[id]) { t.nodes[id].child } else { 0 }
+    let k: Kid = toml_first(t, s, id)
+    while k.val != 0 { out.push(k); k = toml_next(t, s, k) }
+    out
+}
+
+/// The first one of them, `val` is 0 when there is none.
+@inline
+priv fn toml_first(t: uq.yaml.Tree, s: [u8], id: u32) -> Kid {
+    if is_list(t.nodes[id]) { toml_kid(t, s, t.nodes[id].child, t.nodes[id].kind is .Map) } else { Kid {} }
+}
+
+@inline
+priv fn toml_next(t: uq.yaml.Tree, s: [u8], k: Kid) -> Kid { toml_kid(t, s, t.nodes[k.val].next, k.key != 0) }
+
+priv fn toml_kid(t: uq.yaml.Tree, s: [u8], from: u32, map: bool) -> Kid {
+    let c: u32 = from
     while c != 0 {
-        let v: u32 = if map { t.nodes[c].next } else { c }
-        if !map || !toml_is_null(t, s, v) { out.push(Kid { key: if map { c } else { 0 }, val: v }) }
+        if !map { return Kid { val: c } }
+        let v: u32 = t.nodes[c].next
+        if !toml_is_null(t, s, v) { return Kid { key: c, val: v } }
         c = t.nodes[v].next
     }
-    out
+    Kid {}
 }
 
 priv fn toml_is_null(t: uq.yaml.Tree, s: [u8], id: u32) -> bool {
@@ -274,14 +289,15 @@ priv fn toml_alike(a: uq.yaml.Tree, p: [u8], x: u32, b: uq.yaml.Tree, q: [u8], y
     }
     if n.kind != m.kind { return false }
     if !is_list(n) { return toml_same_leaf(a, p, x, b, q, y) }
-    let u: Vec<Kid> = toml_kids(a, p, x)
-    let v: Vec<Kid> = toml_kids(b, q, y)
-    if u.len() != v.len() { return false }
-    for i in 0..u.len() {
-        if u[i].key != 0 && !a.bytes(p, a.nodes[u[i].key].text).eq(b.bytes(q, b.nodes[v[i].key].text)) { return false }
-        if !toml_alike(a, p, u[i].val, b, q, v[i].val, notes, depth + 1) { return false }
+    let u: Kid = toml_first(a, p, x)
+    let v: Kid = toml_first(b, q, y)
+    while u.val != 0 && v.val != 0 {
+        if u.key != 0 && !a.bytes(p, a.nodes[u.key].text).eq(b.bytes(q, b.nodes[v.key].text)) { return false }
+        if !toml_alike(a, p, u.val, b, q, v.val, notes, depth + 1) { return false }
+        u = toml_next(a, p, u)
+        v = toml_next(b, q, v)
     }
-    true
+    u.val == v.val
 }
 
 /// In a value there are no spots.
@@ -358,8 +374,7 @@ priv fn Toml.find_spots(mut x: Toml) fails { NoWay } {
         let pair: bool = e.value != 0
         let at: u32 = if pair { open } else { 0 }
         for n in e.from..e.to {
-            let key: Vec<u8> = x.old.bytes(x.s, x.spans.name(n).text).to_vec()
-            let id: u32 = x.child(at, key)
+            let id: u32 = x.child(at, x.old.bytes(x.s, x.spans.name(n).text))
             if n + 1 == e.to {
                 if pair {
                     if id != 0 { fail NoWay {} }

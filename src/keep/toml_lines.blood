@@ -270,8 +270,8 @@ priv fn toml_note_sums(t: uq.yaml.Tree, s: [u8], id: u32, depth: u32, mut out: V
     let e: uq.yaml.Extra = t.extra(id)
     if e.head.len > 0 { line_sums(t.bytes(s, e.head), mut out) }
     if e.line.len > 0 { line_sums(t.bytes(s, e.line), mut out) }
-    let all: Vec<Kid> = toml_kids(t, s, id)
-    for i in 0..all.len() { toml_note_sums(t, s, all[i].val, depth + 1, mut out) }
+    let k: Kid = toml_first(t, s, id)
+    while k.val != 0 { toml_note_sums(t, s, k.val, depth + 1, mut out); k = toml_next(t, s, k) }
 }
 
 priv fn line_sums(b: [u8], mut out: Vec<u64>) {
@@ -305,12 +305,14 @@ priv fn Toml.lost_notes(x: Toml, old: u32, new: u32, depth: u32) -> u64 {
     }
     let map: bool = x.old.nodes[old].kind is .Map
     if x.new.nodes[new].kind != x.old.nodes[old].kind { return n }
-    let a: Vec<Kid> = toml_kids(x.old, x.s, old)
-    let b: Vec<Kid> = toml_kids(x.new, x.src, new)
-    for i in 0..std.num.min(a.len(), b.len()) {
-        let same: bool = if map { x.old.bytes(x.s, x.old.nodes[a[i].key].text).eq(x.new.bytes(x.src, x.new.nodes[b[i].key].text)) }
-            else { toml_alike(x.old, x.s, a[i].val, x.new, x.src, b[i].val, false, depth) }
-        if same { n += x.lost_notes(a[i].val, b[i].val, depth + 1) }
+    let a: Kid = toml_first(x.old, x.s, old)
+    let b: Kid = toml_first(x.new, x.src, new)
+    while a.val != 0 && b.val != 0 {
+        let same: bool = if map { x.old.bytes(x.s, x.old.nodes[a.key].text).eq(x.new.bytes(x.src, x.new.nodes[b.key].text)) }
+            else { toml_alike(x.old, x.s, a.val, x.new, x.src, b.val, false, depth) }
+        if same { n += x.lost_notes(a.val, b.val, depth + 1) }
+        a = toml_next(x.old, x.s, a)
+        b = toml_next(x.new, x.src, b)
     }
     n
 }

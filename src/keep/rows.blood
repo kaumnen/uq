@@ -19,13 +19,7 @@ priv fn rows(b: [u8], text: bool) -> Rows from { b } {
     while at < b.len {
         let to: u64 = next_line(b, at)
         word.truncate(0)
-        let quoted: bool = false
-        if text { uq.nested.push_plain(b[at..to], mut word) }
-        for i in (if text { to } else { at })..to {
-            let c: u8 = b[i]
-            if c == '"' && (i == at || b[i - 1] != '\\') { quoted = !quoted }
-            if c != '\n' && c != '\r' && (quoted || !blank(c)) { word.push(c) }
-        }
+        push_word(b[at..to], text, mut word)
         r.rows.push(Row { from: at, to: to })
         r.sums.push(std.hash.xxh64(word, 3))
         at = to
@@ -33,15 +27,25 @@ priv fn rows(b: [u8], text: bool) -> Rows from { b } {
     r
 }
 
+/// What counts in a line.
+priv fn push_word(row: [u8], text: bool, mut word: Vec<u8>) {
+    if text { return uq.nested.push_plain(row, mut word) }
+    let quoted: bool = false
+    for i in 0..row.len {
+        let c: u8 = row[i]
+        if c == '"' && (i == 0 || row[i - 1] != '\\') { quoted = !quoted }
+        if c != '\n' && c != '\r' && (quoted || !blank(c)) { word.push(c) }
+    }
+}
+
 priv fn Rows.row(r: Rows, i: u64) -> [u8] from { r } { r.text[r.rows[i].from..r.rows[i].to] }
 
-priv fn Rows.is_empty(r: Rows, i: u64) -> bool { skip_blanks(r.row(i), 0) >= break_at(r.row(i)) }
+priv fn Rows.is_empty(r: Rows, i: u64) -> bool { is_empty(r.row(i)) }
+
+priv fn is_empty(row: [u8]) -> bool { skip_blanks(row, 0) >= break_at(row) }
 
 /// Is it no empty line and no comment?
-priv fn Rows.has_text(r: Rows, i: u64) -> bool {
-    let n: u64 = skip_spaces(r.row(i))
-    !r.is_empty(i) && n < r.row(i).len && r.row(i)[n] != '#'
-}
+priv fn has_text(row: [u8]) -> bool { !is_empty(row) && row[skip_blanks(row, 0)] != '#' }
 
 /// With more lines than this in one change their old layout is not looked up.
 priv const MANY: u64 = 100
@@ -93,6 +97,24 @@ priv struct Merge {
     /// the level of the next line that stays, and how far in it is
     priv next_level: u64 = NOWHERE
     priv next_depth: u64 = 0
+    /// what `step` can be, and how many lines have it
+    priv steps: Map<Vec<u8>, u64>
+    priv seen: u64 = 0
+    /// for `is_same`
+    priv word: Vec<u8> = []
+    priv other: Vec<u8> = []
+}
+
+/// Do a line of the file and one that uq printed have the same in them?
+priv fn Merge.is_same(mut m: Merge, row: [u8], printed: [u8]) -> bool {
+    let i: u64 = if m.text { skip_spaces(row) } else { skip_blanks(row, 0) }
+    let k: u64 = if m.text { skip_spaces(printed) } else { skip_blanks(printed, 0) }
+    if row[i..std.num.max(break_at(row), i)].eq(printed[k..std.num.max(break_at(printed), k)]) { return true }
+    m.word.truncate(0)
+    m.other.truncate(0)
+    push_word(row, m.text, mut m.word)
+    push_word(printed, m.text, mut m.other)
+    m.word == m.other
 }
 
 priv fn Merge.put(mut m: Merge, row: [u8]) {
@@ -141,21 +163,18 @@ priv fn Merge.put_moved(mut m: Merge, row: [u8]) {
     m.saw(row, new)
 }
 
-/// What most lines of the file have where uq prints two spaces. Others can be text that uq doesn't move.
-priv fn step_of(a: Rows, o: Rows, in_a: [u64]) -> Vec<u8> {
-    let count: Map<Vec<u8>, u64> = Map.new()
-    let best: Vec<u8> = b"  ".to_vec()
-    let most: u64 = 0
-    for x in 0..o.rows.len() {
-        if in_a[x] == NOWHERE || skip_blanks(o.row(x), 0) != 2 { continue }
-        let row: [u8] = a.row(in_a[x])
-        let step: Vec<u8> = row[0..skip_blanks(row, 0)].to_vec()
-        if step.len() == 0 { continue }
-        let n: u64 = (count.lookup(step) ?? 0) + 1
-        count.insert(step.clone(), n)
-        if n > most { most = n; best = step }
-    }
-    best
+/// So many lines are enough to know the indentation of a file.
+priv const ENOUGH: u64 = 1000
+
+/// Takes what most lines of the file have where uq prints two spaces. Others can be text that uq doesn't move.
+priv fn Merge.learn(mut m: Merge, printed: [u8], row: [u8]) {
+    if m.seen == ENOUGH || skip_spaces(printed) != 2 || skip_blanks(printed, 0) != 2 { return }
+    let step: Vec<u8> = row[0..skip_blanks(row, 0)].to_vec()
+    if step.len() == 0 { return }
+    m.seen += 1
+    let n: u64 = (m.steps.lookup(step) ?? 0) + 1
+    m.steps.insert(step.clone(), n)
+    if n > (m.steps.lookup(m.step) ?? 0) { m.step = step }
 }
 
 @derive(Copy)
@@ -168,14 +187,87 @@ pub struct How {
 
 /// `old` is how uq prints `file`, `new` how it prints what the expression made. Gives `file` with the difference in it.
 pub fn merge_rows(file: [u8], old: [u8], new: [u8], how: How) -> std.bytes.Bytes {
+    let m: Merge = Merge {
+        out: std.bytes.Bytes.with_capacity(file.len + new.len / 8), text: how.text, step: b"  ".to_vec(), steps: Map.new()
+        crlf: std.bytes.ends_with(new[0..if new.len > 0 { next_line(new, 0) } else { 0 }], "\r\n")
+    }
+    // the lines above the change stay, `i` is where they end in the file and `j` where in the others
+    let head: u64 = same_head(old, new)
+    let i: u64 = 0
+    let j: u64 = 0
+    while j < head {
+        let was: [u8] = old[j..next_line(old, j)]
+        let mine: [u8] = if i < file.len { file[i..next_line(file, i)] } else { file[0..0] }
+        if mine.len > 0 && m.is_same(mine, was) { m.learn(was, mine); m.saw(was, mine); i += mine.len; j += was.len }
+        else if mine.len > 0 && is_empty(mine) { i += mine.len }
+        else if is_empty(was) { j += was.len }
+        else { break }
+    }
+    // those below it too
+    let stop: u64 = std.num.max(old.len - same_tail(old, new, head), j)
+    let x: u64 = file.len
+    let y: u64 = old.len
+    while y > stop && x > i {
+        let was: [u8] = old[line_start(old, y - 1)..y]
+        let mine: [u8] = file[line_start(file, x - 1)..x]
+        if m.is_same(mine, was) { m.learn(was, mine); x -= mine.len; y -= was.len }
+        else if is_empty(mine) { x -= mine.len }
+        else if is_empty(was) { y -= was.len }
+        else { break }
+    }
+    // the first of them says how far in new lines go
+    while x < file.len && y < old.len {
+        let was: [u8] = old[y..next_line(old, y)]
+        let mine: [u8] = file[x..next_line(file, x)]
+        let both: bool = m.is_same(mine, was)
+        if both || is_empty(mine) { x += mine.len }
+        if both || !is_empty(mine) { y += was.len }
+        if both && has_text(was) { break }
+    }
+    if x == file.len || y == old.len { x = file.len; y = old.len }
+    m.out.push_bytes(file[0..i])
+    m.change(rows(file[i..x], how.text), rows(old[j..y], how.text), rows(new[j..new.len - (old.len - y)], how.text), how)
+    m.out.push_bytes(file[x..file.len])
+    // no line break at the end stays like that
+    let end: u64 = m.out.len()
+    if x == file.len && file.len > 0 && file[file.len - 1] != '\n' && end > 0 && m.out.byte(end - 1) == '\n' {
+        m.out.truncate(if m.crlf && end > 1 { end - 2 } else { end - 1 })
+    }
+    m.out
+}
+
+/// How much two texts have in common at the start, only whole lines.
+priv fn same_head(a: [u8], b: [u8]) -> u64 {
+    let most: u64 = std.num.min(a.len, b.len)
+    let n: u64 = 0
+    while n + BLOCK <= most && a[n..n + BLOCK].eq(b[n..n + BLOCK]) { n += BLOCK }
+    while n < most && a[n] == b[n] { n += 1 }
+    while n > 0 && a[n - 1] != '\n' { n -= 1 }
+    n
+}
+
+/// The same at the end, below the first `head` bytes.
+priv fn same_tail(a: [u8], b: [u8], head: u64) -> u64 {
+    let most: u64 = std.num.min(a.len, b.len) - head
+    let n: u64 = 0
+    while n + BLOCK <= most && a[a.len - n - BLOCK..a.len - n].eq(b[b.len - n - BLOCK..b.len - n]) { n += BLOCK }
+    while n < most && a[a.len - n - 1] == b[b.len - n - 1] { n += 1 }
+    while n > 0 && !(after_break(a, a.len - n) && after_break(b, b.len - n)) { n -= 1 }
+    n
+}
+
+priv fn after_break(b: [u8], at: u64) -> bool { at == 0 || b[at - 1] == '\n' }
+
+/// So many bytes are compared at once.
+priv const BLOCK: u64 = 4096
+
+/// Adds the lines of `a` with the difference between `o` and `n` in it.
+priv fn Merge.change(mut m: Merge, a: Rows, o: Rows, n: Rows, how: How) {
     let own: bool = how.own
     let text: bool = how.text
-    let a: Rows = rows(file, text)
-    let o: Rows = rows(old, text)
-    let n: Rows = rows(new, text)
     let in_a: Vec<u64> = places(o, a)
     let in_n: Vec<u64> = places(o, n)
-    let m: Merge = Merge { out: std.bytes.Bytes.with_capacity(file.len + new.len / 8), crlf: std.bytes.ends_with(n.row_or_none(0), "\r\n"), step: step_of(a, o, in_a), text: text }
+    for x in 0..o.rows.len() { if in_a[x] != NOWHERE { m.learn(o.row(x), a.row(in_a[x])) } }
     let i: u64 = 0
     let j: u64 = 0
     let k: u64 = 0
@@ -192,7 +284,7 @@ pub fn merge_rows(file: [u8], old: [u8], new: [u8], how: How) -> std.bytes.Bytes
         if text && !same {
             // comments can be anywhere
             let x: u64 = to
-            while x < o.rows.len() && (in_a[x] == NOWHERE || in_n[x] == NOWHERE || !o.has_text(x)) { x += 1 }
+            while x < o.rows.len() && (in_a[x] == NOWHERE || in_n[x] == NOWHERE || !has_text(o.row(x))) { x += 1 }
             if x < o.rows.len() && skip_spaces(o.row(x)) == skip_spaces(n.row(in_n[x])) {
                 m.next_level = skip_spaces(o.row(x)) / 2
                 m.next_depth = skip_spaces(a.row(in_a[x]))
@@ -202,14 +294,7 @@ pub fn merge_rows(file: [u8], old: [u8], new: [u8], how: How) -> std.bytes.Bytes
         while !same && i < i_to && a.is_empty(i) && (j == to || !o.is_empty(j)) { m.put(a.row(i)); i += 1 }
         if same { for x in i..i_to { m.put(a.row(x)) } }
         else { for x in k..k_to { if own { m.put_moved(if text { a.like(i, i_to, n.row(x)) } else { n.row(x).to_vec() }) } else { m.put(n.row(x)) } } }
-        if last {
-            // no line break at the end stays like that
-            let end: u64 = m.out.len()
-            if file.len > 0 && file[file.len - 1] != '\n' && end > 0 && m.out.byte(end - 1) == '\n' {
-                m.out.truncate(if m.crlf && end > 1 { end - 2 } else { end - 1 })
-            }
-            return m.out
-        }
+        if last { return }
         let mine: [u8] = a.row(i_to)
         let was: [u8] = o.row(to)
         let is: [u8] = n.row(k_to)
@@ -222,8 +307,6 @@ pub fn merge_rows(file: [u8], old: [u8], new: [u8], how: How) -> std.bytes.Bytes
         k = k_to + 1
     }
 }
-
-priv fn Rows.row_or_none(r: Rows, i: u64) -> [u8] from { r } { if i < r.rows.len() { r.row(i) } else { r.text[0..0] } }
 
 /// Are the lines the same but for blanks and empty lines?
 pub fn same_rows(a: [u8], b: [u8], text: bool) -> bool {
