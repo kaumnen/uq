@@ -13,12 +13,12 @@ uq picks the format by the name of the first file and prints the same one. `-p` 
 | [XML](#xml) | `xml`, `x` | `.xml` | ✓ | ✓ | ✓ | |
 | [properties](#properties) | `props`, `p` | `.properties` | ✓ | ✓ | ✓ | |
 | [INI](#ini) | `ini` | `.ini` | ✓ | ✓ | ✓ | ✓ |
-| [Lua](#lua) | `lua`, `l` | `.lua` | ✓ | ✓ | | |
+| [Lua](#lua) | `lua`, `l` | `.lua` | ✓ | ✓ | ✓ | |
 | [CSV and TSV](#csv-and-tsv) | `csv`, `c`, `tsv`, `t` | `.csv`, `.tsv` | ✓ | ✓ | | |
 | [base64 and URI](#base64-and-uri) | `base64`, `base64url`, `uri` | | ✓ | ✓ | | |
 | [shell](#shell) | `shell`, `s` | | | ✓ | | |
 
-- **comments**: they are still there when uq writes the same format. Lua files lose them, also with `-i`.
+- **comments**: they are still there when uq writes the same format.
 - **exact edits**: `-i` changes only what it has to, see [Editing a file](#editing-a-file). In the other formats it writes the whole file again.
 
 Null is an empty value in CSV, XML, INI, properties and shell. TOML leaves the key out.
@@ -542,7 +542,7 @@ return {
 };
 ```
 
-Files that only have data can be read, files with code in them can't.
+Files that only have data can be read, files with code in them can't. Comments stay, those in `--[[ ]]` become lines with `--`.
 
 ## Base64 and URI
 

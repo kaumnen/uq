@@ -171,9 +171,21 @@ test "lua input" {
     provide { Sealed } {
         let o: Opts = Opts { input: .Lua }
         assert converted_with(o, "-- x\nreturn { a = {1, 0x1F, 017, 1.5e3, (1/0)}; [\"b\"] = '\\65\\n', [2] = [==[\n]]]==], c = nil, {} }\n")
-            == "1: []\n2: ']]'\na:\n  - 1\n  - 31\n  - 17\n  - 1500\n  - .inf\nb: |\n  A\n"
+            == "# x\n1: []\n2: ']]'\na:\n  - 1\n  - 31\n  - 17\n  - 1500\n  - .inf\nb: |\n  A\n"
         assert converted_with(o, "a = 1; b, c = true\na = {nil, 2}") == "a:\n  2: 2\nb: true\n"
         assert converted_with(o, "") == "[]\n"
+    }
+}
+
+test "lua comments" {
+    provide { Sealed } {
+        let o: Opts = Opts { input: .Lua, output: .Lua }
+        let lua: str = "-- top\nreturn {\n\t-- a\n\t[\"a\"] = 1; -- one\n\t[\"b\"] = { -- open\n\t\t2,\n\t\t-- end\n\t}; -- close\n\t-- last\n};\n-- after\n"
+        assert converted_with(o, lua) == lua
+        o.output = .Yaml
+        assert converted_with(o, lua) == "# top\n# a\na: 1 # one\nb: # open # close\n  - 2\n  # end\n# last\n# after\n"
+        o = Opts { output: .Lua }
+        assert converted_with(o, "# top\n\na: 1\n# b\nb: [] #[[x\n") == "-- top\n\nreturn {\n\t[\"a\"] = 1;\n\t-- b\n\t[\"b\"] = {}; -- [[x\n};\n"
     }
 }
 

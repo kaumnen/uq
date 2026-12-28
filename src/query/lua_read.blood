@@ -12,6 +12,24 @@ priv struct LuaValue {
     priv table: u32 = 0
     /// Lua needs no register for it
     priv free: bool = false
+    /// the comments of the entry it is in, see `LuaReader.notes`
+    priv note: u32 = 0
+}
+
+/// A comment in the file.
+@derive(Copy)
+priv struct LuaMark {
+    priv from: u64
+    priv to: u64
+    /// line breaks before it
+    priv breaks: u64
+}
+
+/// Comments above an entry and behind it.
+@derive(Copy)
+priv struct LuaNote {
+    priv head: yaml.Text = yaml.Text {}
+    priv line: yaml.Text = yaml.Text {}
 }
 
 @derive(Copy)
@@ -25,6 +43,9 @@ priv struct LuaTable {
     /// for the keys 1, 2, 3, ..
     priv list: Vec<LuaValue> = []
     priv pairs: Vec<LuaPair> = []
+    /// comments behind the `{` and before the `}`
+    priv open: yaml.Text = yaml.Text {}
+    priv below: yaml.Text = yaml.Text {}
 }
 
 @derive(Copy, Eq)
@@ -55,6 +76,13 @@ priv struct LuaReader {
     priv constant_count: u64 = 0
     /// brackets and signs around the value that is read now
     priv depth: u32 = 0
+    /// comments between the last token and this one, and the line breaks after them
+    priv gap: Vec<LuaMark> = []
+    priv breaks: u64 = 0
+    /// those before that nobody took
+    priv inside: Vec<LuaMark> = []
+    /// the first one is empty
+    priv notes: Vec<LuaNote> = [LuaNote {}]
 }
 
 // Tokens.
@@ -82,12 +110,17 @@ priv fn is_lua_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
 priv fn LuaReader.scan(mut r: LuaReader) fails { Bad } {
     r.word.clear()
+    if r.gap.len() > 0 { let gap: Vec<LuaMark> = std.mem.take(mut r.gap); r.inside.append_move(move gap) }
+    r.breaks = if r.at == 0 { 1 } else { 0 }
     let c: u32 = r.next()
     loop {
-        while c == ' ' || c == '\t' || c == '\n' { c = r.next() }
+        while c == ' ' || c == '\t' || c == '\n' { if c == '\n' { r.breaks += 1 }; c = r.next() }
         if c != '-' || r.peek() != '-' { break }
+        let from: u64 = r.at - 1
         r.next()
         r.skip_comment()?
+        r.gap.push(LuaMark { from: from, to: r.at, breaks: r.breaks })
+        r.breaks = 0
         c = r.next()
     }
     if c == LUA_END { r.token = .End; return }
@@ -114,13 +147,110 @@ priv fn LuaReader.scan(mut r: LuaReader) fails { Bad } {
 }
 
 priv fn LuaReader.skip_comment(mut r: LuaReader) fails { Bad } {
-    let c: u32 = r.next()
-    if c == '[' && (r.peek() == '[' || r.peek() == '=') {
-        r.scan_long()?
-        r.word.clear()
-        return
+    if r.peek() == '[' {
+        r.next()
+        if r.peek() == '[' || r.peek() == '=' {
+            r.scan_long()?
+            r.word.clear()
+            return
+        }
     }
-    while c != '\n' && c != LUA_END { c = r.next() }
+    r.at = std.bytes.find_byte2(r.src, r.at, r.src.len(), '\n', '\r')
+}
+
+/// The comments on the line of the last token. One that has the next value behind it belongs to that.
+priv fn LuaReader.behind(mut r: LuaReader) -> Vec<LuaMark> {
+    let n: u64 = 0
+    while n < r.gap.len() && r.gap[n].breaks == 0 { n += 1 }
+    if n == r.gap.len() && r.breaks == 0 && r.token != LuaToken.End && !is_one_of(", ; }", r.sign()) { return [] }
+    let rest: Vec<LuaMark> = []
+    for i in n..r.gap.len() { rest.push(r.gap[i]) }
+    let out: Vec<LuaMark> = std.mem.replace(mut r.gap, move rest)
+    out.truncate(n)
+    out
+}
+
+/// All comments that wait.
+priv fn LuaReader.take_notes(mut r: LuaReader) -> Vec<LuaMark> {
+    let out: Vec<LuaMark> = std.mem.take(mut r.inside)
+    let gap: Vec<LuaMark> = std.mem.take(mut r.gap)
+    out.append_move(move gap)
+    out
+}
+
+/// The text of comments, every line starts with a `#`. With `line` it is one line.
+priv fn LuaReader.note_text(r: LuaReader, marks: Vec<LuaMark>, line: bool, mut t: yaml.Tree) -> yaml.Text {
+    if marks.len() == 0 { return yaml.Text {} }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..marks.len() {
+        if i > 0 { out.push_str(if line { " " } else if marks[i].breaks > 1 { "\n\n" } else { "\n" }) }
+        let b: [u8] = r.src.view_range(marks[i].from + 2, marks[i].to)
+        let level: u64 = 1
+        while level < b.len && b[level] == '=' { level += 1 }
+        if b.len < 2 || b[0] != '[' || level == b.len || b[level] != '[' {
+            out.push_byte('#')
+            out.push_bytes(trim_end(b))
+            continue
+        }
+        push_long_note(b[level + 1..b.len - level - 1], line, mut out)
+    }
+    t.keep(out.view_of())
+}
+
+priv fn trim_end(b: [u8]) -> [u8] {
+    let n: u64 = b.len
+    while n > 0 && (b[n - 1] == ' ' || b[n - 1] == '\t' || b[n - 1] == '\r') { n -= 1 }
+    b[0..n]
+}
+
+/// What is in `--[[ ]]`, without the indentation that all lines have.
+priv fn push_long_note(b: [u8], line: bool, mut out: std.bytes.Bytes) {
+    let shared: u64 = b.len
+    let last: u64 = 0
+    for pass in 0..2u64 {
+        let at: u64 = 0
+        let first: bool = true
+        while at < b.len {
+            let end: u64 = std.bytes.find_byte(b, at, b.len, '\n')
+            let text: [u8] = trim_end(b[at..end])
+            let i: u64 = 0
+            while i < text.len && (text[i] == ' ' || text[i] == '\t') { i += 1 }
+            let start: u64 = at
+            at = end + 1
+            if pass == 0 {
+                if i < text.len { last = start; if start > 0 { shared = std.num.min(shared, i) } }
+                continue
+            }
+            // empty lines at both ends are left out
+            if text.len == 0 && (first || start > last || line) { continue }
+            if !first { out.push_str(if line { " " } else { "\n" }) }
+            if first || !line { out.push_byte('#') }
+            let skip: u64 = if start == 0 || line { i } else { std.num.min(shared, i) }
+            if text.len > skip && (first || !line) { out.push_byte(' ') }
+            out.push_bytes(text[std.num.min(skip, text.len)..text.len])
+            first = false
+        }
+        if pass == 1 && first { out.push_byte('#') }
+    }
+}
+
+priv fn LuaReader.new_note(mut r: LuaReader) -> u32 {
+    r.notes.push(LuaNote {})
+    r.notes.len().to_u32() - 1
+}
+
+/// After the last token of an entry: takes the signs behind it, and its comments.
+priv fn LuaReader.end_entry(mut r: LuaReader, note: u32, move head: Vec<LuaMark>, signs: str, mut e: Eval) fails { Bad } {
+    let line: Vec<LuaMark> = r.behind()
+    // more than one is fine
+    while r.token == LuaToken.Sign && is_one_of(signs, r.sign()) {
+        r.scan()?
+        let more: Vec<LuaMark> = r.behind()
+        line.append_move(move more)
+    }
+    let inside: Vec<LuaMark> = std.mem.take(mut r.inside)
+    head.append_move(move inside)
+    r.notes[note] = LuaNote { head: r.note_text(head, false, mut e.t), line: r.note_text(line, true, mut e.t) }
 }
 
 /// Takes odd things such as `1e,`, that is not a number then.
@@ -213,13 +343,35 @@ pub fn Eval.read_lua(mut e: Eval, move src: Vec<u8>) -> u32 fails { Bad, Unsuppo
     while r.token != LuaToken.End && !r.is("return") {
         if r.is(";") { r.scan()? } else { r.assign(mut e, globals)? }
     }
+    let head: Vec<LuaMark> = []
     if r.is("return") {
+        head = r.take_notes()
         r.scan()?
         if r.token != LuaToken.End && !r.is(";") { result = r.values(mut e)?[0] }
+        let inside: Vec<LuaMark> = std.mem.take(mut r.inside)
+        head.append_move(move inside)
         if r.is(";") { r.scan()? }
         if r.token != LuaToken.End { fail r.unexpected("")? }
     }
-    e.lua_tree(r, result)?
+    let id: u32 = e.lua_tree(r, result)?
+    if e.kind(id) is .Scalar { return id }
+    let x: yaml.Extra = e.t.extra(id)
+    x.head = r.note_text(head, false, mut e.t)
+    if result.kind == LuaKind.Table { x.head = e.join_lines(x.head, r.tables[result.table].open) }
+    x.line = r.note_text(r.take_notes(), false, mut e.t)
+    e.t.set_extra(id, x)
+    if e.opts.output != Format.Lua { json.move_notes(mut e.t, e.src, id) }
+    id
+}
+
+priv fn Eval.join_lines(mut e: Eval, a: yaml.Text, b: yaml.Text) -> yaml.Text {
+    if a.len == 0 { return b }
+    if b.len == 0 { return a }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_bytes(e.text(a))
+    out.push_byte('\n')
+    out.push_bytes(e.text(b))
+    e.t.keep(out.view_of())
 }
 
 /// A word or a sign. `name`, `1` and `"` are for all names, numbers and strings.
@@ -243,6 +395,7 @@ priv fn LuaReader.expect(mut r: LuaReader, sign: str) fails { Bad, Unsupported }
 /// `a, b = 1, 2`
 priv fn LuaReader.assign(mut r: LuaReader, mut e: Eval, globals: u32) fails { Bad, Unsupported } {
     let names: Vec<LuaValue> = []
+    let head: Vec<LuaMark> = r.take_notes()
     loop {
         if r.token != LuaToken.Name { fail r.unexpected("function for while repeat if do local goto ( ::")? }
         names.push(r.name(mut e)?)
@@ -252,6 +405,8 @@ priv fn LuaReader.assign(mut r: LuaReader, mut e: Eval, globals: u32) fails { Ba
     if !r.is("=") { fail r.unexpected("( { [ . : \"")? }
     r.scan()?
     let values: Vec<LuaValue> = r.values(mut e)?
+    values[0].note = r.new_note()
+    r.end_entry(values[0].note, move head, ";", mut e)?
     let i: u64 = names.len()
     while i > 0 {
         i -= 1
@@ -383,35 +538,49 @@ priv fn LuaReader.new_table(mut r: LuaReader) -> LuaValue {
 priv fn LuaReader.table(mut r: LuaReader, at: u32, mut e: Eval) -> LuaValue fails { Bad, Unsupported } {
     let new: LuaValue = r.new_table()
     r.store(at, new)?
+    let outer: Vec<LuaMark> = r.take_notes()
     r.scan()?
+    let open: Vec<LuaMark> = r.behind()
     // items wait in registers until there are 50 of them
     let first: u32 = at + 1
     let free: u32 = first
     let count: u64 = 0
     while !r.is("}") {
+        let head: Vec<LuaMark> = r.take_notes()
+        let note: u32 = r.new_note()
         if r.is("[") || r.token == LuaToken.Name {
             let key: LuaValue = r.key(free, mut e)?
             let next: u32 = free
             if !key.free { r.store(next, key)?; next += 1 }
             let v: LuaValue = r.value(next, mut e)?
+            v.note = note
             if !v.free { r.store(next, v)? }
             r.set(new.table, key, v, e)?
         } else {
             let v: LuaValue = r.value(free, mut e)?
+            v.note = note
             r.store(free, v)?
             free += 1
             count += 1
             if count > LUA_ITEMS { fail Unsupported { what: "Lua with this many items" } }
         }
         if !is_one_of(", ; }", r.sign()) { fail r.unexpected("")? }
-        // more than one is fine
-        while r.is(",") || r.is(";") { r.scan()? }
+        r.end_entry(note, move head, ", ;", mut e)?
         if count == 0 || (count % 50 != 0 && !r.is("}")) { continue }
         let done: u64 = (count - 1) / 50 * 50
         for i in done..count { r.set_item(new.table, i, r.registers[first.to_u64() + i - done])? }
         free = first
     }
+    let below: Vec<LuaMark> = r.take_notes()
+    if r.tables[new.table].list.len() + r.tables[new.table].pairs.len() == 0 {
+        open.append_move(move below)
+        below = move open
+        open = []
+    }
+    r.tables[new.table].open = r.note_text(open, true, mut e.t)
+    r.tables[new.table].below = r.note_text(below, false, mut e.t)
     r.scan()?
+    r.inside = move outer
     new
 }
 
@@ -483,19 +652,33 @@ priv fn Eval.lua_tree(mut e: Eval, r: LuaReader, v: LuaValue) -> u32 fails { Uns
     let is_list: bool = r.has_only_items(v.table)
     let id: u32 = e.t.add(if is_list { yaml.Node { kind: .Seq, tag: yaml.TAG_SEQ } }
         else { yaml.Node { kind: .Map, tag: yaml.TAG_MAP } })
+    e.t.set_extra(id, yaml.Extra { foot: r.tables[v.table].below })
     let w: Tail = Tail { parent: id }
     for i in 0..list.len {
         if list[i].kind == LuaKind.Nil { continue }
         let item: u32 = e.lua_tree(r, list[i])?
-        if is_list { e.link_item(mut w, item) } else { e.link_pair(mut w, e.lua_number_node(i.to_f64() + 1.0)?, item) }
+        let key: u32 = if is_list { 0 } else { e.lua_number_node(i.to_f64() + 1.0)? }
+        e.lua_notes(r, list[i], key, item)
+        if is_list { e.link_item(mut w, item) } else { e.link_pair(mut w, key, item) }
     }
     for i in 0..pairs.len {
         if pairs[i].value.kind == LuaKind.Nil { continue }
         let key: u32 = e.lua_tree(r, pairs[i].key)?
         let value: u32 = e.lua_tree(r, pairs[i].value)?
+        e.lua_notes(r, pairs[i].value, key, value)
         e.link_pair(mut w, key, value)
     }
     id
+}
+
+/// Gives an entry its comments, `key` is 0 in a list.
+priv fn Eval.lua_notes(mut e: Eval, r: LuaReader, v: LuaValue, key: u32, value: u32) {
+    let x: LuaNote = r.notes[v.note]
+    let open: yaml.Text = if v.kind == LuaKind.Table { r.tables[v.table].open } else { yaml.Text {} }
+    if x.head.len + x.line.len + open.len == 0 { return }
+    if key == 0 { x.head = e.join_lines(x.head, open) }
+    if key != 0 { e.t.set_extra(key, yaml.Extra { head: x.head, line: open }) }
+    e.t.set_extra(value, yaml.Extra { head: if key == 0 { x.head } else { yaml.Text {} }, line: x.line, ..e.t.extra(value) })
 }
 
 priv fn Eval.lua_number_node(mut e: Eval, n: f64) -> u32 fails { Unsupported } {

@@ -83,8 +83,8 @@ uq '.. | select(has("image")) | .image' k8s/*.yaml
 | | read | write | keeps<br>comments | exact edits<br>with `-i` |
 |---|:-:|:-:|:-:|:-:|
 | YAML, JSON, JSONC, TOML, HCL, INI | ✓ | ✓ | ✓ | ✓ |
-| XML, KYAML, properties | ✓ | ✓ | ✓ | |
-| CSV, TSV, Lua, base64, URI | ✓ | ✓ | | |
+| XML, KYAML, properties, Lua | ✓ | ✓ | ✓ | |
+| CSV, TSV, base64, URI | ✓ | ✓ | | |
 | shell variables | | ✓ | | |
 
 Exact edits change only the lines they have to. In the other formats `-i` writes the whole file again. [All formats and their flags](https://uq.kaumnen.com/docs/formats/)

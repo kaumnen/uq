@@ -2,13 +2,82 @@
 namespace uq
 
 pub fn Eval.write_lua(e: Eval, id: u32, mut out: std.bytes.Bytes) fails { Bad } {
-    if e.opts.lua_globals {
-        if !(e.kind(id) is .Map) { fail Bad { msg: "--lua-globals needs a map at the top" } }
-        return e.lua_map(id, 0, true, mut out)?
+    if e.opts.lua_globals && !(e.kind(id) is .Map) { fail Bad { msg: "--lua-globals needs a map at the top" } }
+    let x: yaml.Extra = e.t.extra(id)
+    // a single value has no comments
+    let noted: bool = !(e.kind(id) is .Scalar)
+    if noted {
+        put_lua_lead(e.text(e.origin(id).lead), mut out)
+        put_lua_notes(e.text(x.head), 0, false, mut out)
     }
-    put_lua_edge(e.opts.lua_prefix, mut out)
-    e.lua_node(id, 0, mut out)?
-    put_lua_edge(e.opts.lua_suffix, mut out)
+    if e.opts.lua_globals { e.lua_map(id, 0, true, yaml.Text {}, mut out)? } else {
+        put_lua_edge(e.opts.lua_prefix, mut out)
+        e.lua_node(id, 0, yaml.Text {}, mut out)?
+        put_lua_edge(e.opts.lua_suffix, mut out)
+    }
+    if noted && x.line.len > 0 {
+        if out.len() > 0 && out.byte(out.len() - 1) != '\n' { out.push_byte('\n') }
+        put_lua_notes(e.text(x.line), 0, false, mut out)
+    }
+}
+
+/// The comments above a YAML document.
+priv fn put_lua_lead(b: [u8], mut out: std.bytes.Bytes) {
+    let from: u64 = out.len()
+    let at: u64 = 0
+    while at < b.len {
+        let end: u64 = std.bytes.find_byte(b, at, b.len, '\n')
+        let line: [u8] = trim(b[at..end])
+        at = end + 1
+        if line.len > 0 && line[0] == '#' { put_lua_note(line, mut out); out.push_byte('\n') }
+        else if line.len == 0 && out.len() > from { out.push_byte('\n') }
+    }
+}
+
+/// Comments on lines of their own at `depth`. With `behind` the line they start on is there already.
+priv fn put_lua_notes(b: [u8], depth: u64, behind: bool, mut out: std.bytes.Bytes) {
+    let end: u64 = b.len
+    while behind && end > 0 && b[end - 1] == '\n' { end -= 1 }
+    let at: u64 = 0
+    while at < end {
+        let stop: u64 = std.bytes.find_byte(b, at, end, '\n')
+        if behind { if at == stop { out.push_byte('\n') } else { lua_line(depth, mut out) } }
+        if at < stop {
+            if !behind { for _ in 0..depth { out.push_byte('\t') } }
+            put_lua_note(trim(b[at..stop]), mut out)
+        }
+        if !behind { out.push_byte('\n') }
+        at = stop + 1
+    }
+}
+
+/// One line.
+priv fn put_lua_note(b: [u8], mut out: std.bytes.Bytes) {
+    let text: [u8] = if b.len > 0 && b[0] == '#' { b[1..b.len] } else { b }
+    out.push_str("--")
+    // `--[[` starts a comment over several lines
+    if text.len > 0 && (text.len == b.len || text[0] == '[') { out.push_byte(' ') }
+    for i in 0..text.len { out.push_byte(if text[i] == '\r' { ' ' } else { text[i] }) }
+}
+
+/// The comment behind something, only its first line fits there.
+priv fn Eval.lua_behind(e: Eval, x: yaml.Text, depth: u64, mut out: std.bytes.Bytes) {
+    let b: [u8] = e.text(x)
+    if trim(b).len == 0 { return }
+    let end: u64 = std.bytes.find_byte(b, 0, b.len, '\n')
+    out.push_byte(' ')
+    put_lua_note(trim(b[0..end]), mut out)
+    if end < b.len { put_lua_notes(b[end + 1..b.len], depth, true, mut out) }
+}
+
+/// What comes behind an entry and below it.
+priv fn Eval.lua_after(e: Eval, key: u32, value: u32, line: yaml.Text, depth: u64, mut out: std.bytes.Bytes) {
+    e.lua_behind(e.t.extra(value).line, depth, mut out)
+    if line.len > 0 {
+        if e.t.extra(value).line.len > 0 { put_lua_notes(e.text(line), depth, true, mut out) } else { e.lua_behind(line, depth, mut out) }
+    }
+    if e.kind(value) is .Scalar || e.kind(value) is .Alias { put_lua_notes(e.text(e.t.extra(value).foot), depth, true, mut out) }
+    if key != 0 { put_lua_notes(e.text(e.t.extra(key).foot), depth, true, mut out) }
 }
 
 /// The prefix or the suffix, `\n` and the like become what they stand for.
@@ -22,10 +91,11 @@ priv fn put_lua_edge(b: [u8], mut out: std.bytes.Bytes) {
     }
 }
 
-priv fn Eval.lua_node(e: Eval, id: u32, depth: u64, mut out: std.bytes.Bytes) fails { Bad } {
+/// `open` is the comment behind the `{`.
+priv fn Eval.lua_node(e: Eval, id: u32, depth: u64, open: yaml.Text, mut out: std.bytes.Bytes) fails { Bad } {
     match e.kind(id) {
-        .Map => return e.lua_map(id, depth, false, mut out)?
-        .Seq => return e.lua_list(id, depth, mut out)?
+        .Map => return e.lua_map(id, depth, false, open, mut out)?
+        .Seq => return e.lua_list(id, depth, open, mut out)?
         .Alias => fail Bad { msg: "Lua can't have aliases" }
         .Scalar => {}
     }
@@ -52,61 +122,68 @@ priv fn Eval.lua_node(e: Eval, id: u32, depth: u64, mut out: std.bytes.Bytes) fa
     }
 }
 
-priv fn Eval.lua_list(e: Eval, id: u32, depth: u64, mut out: std.bytes.Bytes) fails { Bad } {
+priv fn Eval.lua_list(e: Eval, id: u32, depth: u64, open: yaml.Text, mut out: std.bytes.Bytes) fails { Bad } {
     out.push_byte('{')
+    let foot: yaml.Text = e.t.extra(id).foot
+    e.lua_behind(open, depth + 1, mut out)
     let k: u32 = e.first(id)
-    if k == 0 { out.push_byte('}'); return }
+    if k == 0 && foot.len + open.len == 0 { out.push_byte('}'); return }
     while k != 0 {
+        put_lua_notes(e.text(e.t.extra(k).head), depth + 1, true, mut out)
         lua_line(depth + 1, mut out)
-        e.lua_node(k, depth + 1, mut out)?
+        e.lua_node(k, depth + 1, yaml.Text {}, mut out)?
         out.push_byte(',')
-        e.lua_note(k, " --", mut out)
+        e.lua_after(0, k, yaml.Text {}, depth + 1, mut out)
         k = e.next(k)
     }
+    put_lua_notes(e.text(foot), depth + 1, true, mut out)
     lua_line(depth, mut out)
     out.push_byte('}')
 }
 
 /// `globals` makes a line `key = value;` of each pair, `depth` is that of the keys then.
-priv fn Eval.lua_map(e: Eval, id: u32, depth: u64, globals: bool, mut out: std.bytes.Bytes) fails { Bad } {
+priv fn Eval.lua_map(e: Eval, id: u32, depth: u64, globals: bool, open: yaml.Text, mut out: std.bytes.Bytes) fails { Bad } {
     let inner: u64 = if globals { depth } else { depth + 1 }
-    if !globals { out.push_byte('{') }
+    let foot: yaml.Text = e.t.extra(id).foot
+    if !globals { out.push_byte('{'); e.lua_behind(open, inner, mut out) }
     let k: u32 = e.first(id)
+    let empty: bool = k == 0 && foot.len + open.len == 0
     while k != 0 {
-        if !globals || k != e.first(id) { lua_line(inner, mut out) }
+        let v: u32 = e.next(k)
+        for x in [e.t.extra(k).head, e.t.extra(v).head] {
+            if globals { put_lua_notes(e.text(x), inner, false, mut out) } else { put_lua_notes(e.text(x), inner, true, mut out) }
+        }
+        if !globals { lua_line(inner, mut out) }
         let name: [u8] = e.value(k)
         if (globals || e.opts.lua_unquoted) && e.kind(k) is .Scalar && e.tag(k) == yaml.TAG_STR && is_lua_name(name) {
             out.push_bytes(name)
         } else {
             out.push_str(if globals { "_ENV[" } else { "[" })
-            e.lua_node(k, inner, mut out)?
+            e.lua_node(k, inner, yaml.Text {}, mut out)?
             out.push_byte(']')
         }
         out.push_str(" = ")
-        if e.lua_note(k, "--", mut out) { lua_line(inner, mut out) }
-        let v: u32 = e.next(k)
-        e.lua_node(v, inner, mut out)?
+        let line: yaml.Text = e.t.extra(k).line
+        let table: bool = e.first(v) != 0
+        e.lua_node(v, inner, if table { line } else { yaml.Text {} }, mut out)?
         out.push_byte(';')
-        e.lua_note(v, " --", mut out)
+        e.lua_after(k, v, if table { yaml.Text {} } else { line }, inner, mut out)
         k = e.next(v)
+        if globals && k != 0 { out.push_byte('\n') }
     }
-    if globals { out.push_byte('\n'); return }
-    if e.first(id) != 0 { lua_line(depth, mut out) }
+    if globals {
+        out.push_byte('\n')
+        put_lua_notes(e.text(foot), inner, false, mut out)
+        return
+    }
+    put_lua_notes(e.text(foot), inner, true, mut out)
+    if !empty { lua_line(depth, mut out) }
     out.push_byte('}')
 }
 
 priv fn lua_line(depth: u64, mut out: std.bytes.Bytes) {
     out.push_byte('\n')
     for _ in 0..depth { out.push_byte('\t') }
-}
-
-/// The comment behind `id`, false if there is none.
-priv fn Eval.lua_note(e: Eval, id: u32, start: str, mut out: std.bytes.Bytes) -> bool {
-    let b: [u8] = e.text(e.t.extra(id).line)
-    if b.len == 0 { return false }
-    out.push_str(start)
-    out.push_bytes(if b[0] == '#' { b[1..b.len] } else { b })
-    true
 }
 
 /// An empty name is fine.
