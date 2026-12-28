@@ -223,9 +223,12 @@ pub fn Tree.add(mut t: Tree, n: Node) -> u32 {
     id
 }
 
-/// Makes room for the nodes of a text with `bytes` bytes. On macOS a big list is copied when it grows,
-/// room that is never used takes no memory.
-pub fn Tree.expect(mut t: Tree, bytes: u64) { t.nodes.reserve(std.num.min(bytes / 8, 1 << 25)) }
+/// Makes room for the nodes of a text with `bytes` bytes. On macOS a big list is copied when it grows, so it gets more there.
+/// Room that is never used takes no memory.
+pub fn Tree.expect(mut t: Tree, bytes: u64) {
+    let each: u64 = if std.os.target() is .MacOs { 2 } else { 8 }
+    t.nodes.reserve(std.num.min(bytes / each, 1 << 25))
+}
 
 /// The anchor and comments of a node, all empty when it has none.
 @inline

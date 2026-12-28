@@ -184,6 +184,15 @@ priv fn front_end(b: [u8]) -> u64 {
     at
 }
 
+/// How big the files are together, without stdin and what can't be read.
+priv fn total(files: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let sum: u64 = 0
+    for i in 0..files.len() {
+        sum += try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(files[i]))?.len } catch { std.sys.IoError { .. } => 0 }
+    }
+    std.num.min(sum, MOST)
+}
+
 /// Runs the expression for every document of one file, `eval-all` only reads them.
 priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
     needs { World, Posix, std.sys.Stdio } fails { Bad, Unsupported, std.sys.IoError } {
@@ -201,7 +210,12 @@ priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
     let end: u64 = w.e.src.len()
     if index == 0 { w.first = end }
     if end >= 1 << 31 { fail Unsupported { what: "input over 2 GB" } }
-    w.e.t.expect(end - from)
+    if !o.together { w.e.t.expect(end) } else if index == 0 {
+        // room for all files, and for what the expression makes of them
+        let all: u64 = std.num.max(total(o.files), end)
+        w.e.src.reserve(all - end)
+        w.e.t.expect(all * 2)
+    }
     let b: [u8] = w.e.src.view_range(from, end)
     let all: yaml.Text = yaml.Text { at: from.to_u32(), len: (end - from).to_u32() }
     let is_yaml: bool = o.input == Format.Yaml
