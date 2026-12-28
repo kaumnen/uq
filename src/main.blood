@@ -6,12 +6,31 @@ pub const UNSUPPORTED: u8 = 3
 /// Output is written out when there is this much of it.
 priv const ENOUGH: u64 = 1 << 16
 
+/// More than this is not read from stdin.
+priv const MOST: u64 = 1 << 31
+
+/// All of stdin. A big buffer can be copied when it grows, so it gets enough room early.
+priv fn read_stdin() -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let size: u64 = match std.sys.Stdio.stdin_stat() {
+        .Some(s) => if s.kind == std.sys.FileKind.File { std.num.min(s.len, MOST) } else { 0 }
+        .None => 0
+    }
+    let data: std.bytes.Bytes = std.bytes.Bytes.with_capacity(std.num.max(size + std.sys.READ_SPARE, 1 << 16))
+    loop {
+        let len: u64 = data.len()
+        if len > MOST { fail std.sys.io(std.sys.IoKind.Invalid, "<stdin>") }
+        if data.cap() - len < std.sys.READ_SPARE { data.reserve(if len < 1 << 20 { len } else { std.num.max(len, 1 << 26) }) }
+        if std.sys.Stdio.read_in_max(mut data, MOST + 1 - len)? == 0 { break }
+    }
+    data.into_vec()
+}
+
 priv fn read_input(path: str, mut stdin_done: bool) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Bad } {
     if path == "-" && stdin_done { return [] }
     try {
         if path != "-" { return std.sys.Fs.read(path)? }
         stdin_done = true
-        std.sys.Stdio.read_all_bytes(1 << 31)?.into_vec()
+        read_stdin()?
     } catch {
         std.sys.IoError { kind, .. } => {
             let why: str = kind.message()
