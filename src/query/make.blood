@@ -351,14 +351,20 @@ priv fn Eval.merge(mut e: Eval, to: Ctx, r: u32, flags: u32) needs { World } fai
     let mark: u64 = e.pool.len()
     e.splat(r, NO_ALIAS | WITH_KEYS | EXACT)?
     let end: u64 = e.pool.len()
+    let names: Names = Names.new()
+    let wide: bool = to.len == 1 && end - mark > FEW.to_u64()
     for i in mark..end {
         let k: u32 = e.pool[i]
         let s: Step = e.step(k) ?? Step {}
         let from: u64 = e.pool.len()
         let only_keys: u32 = if e.t.nodes[k].key == yaml.IS_KEY { WITH_KEYS | NO_VALUES } else { 0 }
-        for j in 0..to.len {
-            let id: u32 = e.pool[to.at + j]
-            e.traverse(to, id, s, how | only_keys)?
+        if !wide || !e.traverse_wide(to, s, how | only_keys, mut names)? {
+            wide = wide && !names.odd
+            names.forget()
+            for j in 0..to.len {
+                let id: u32 = e.pool[to.at + j]
+                e.traverse(to, id, s, how | only_keys)?
+            }
         }
         let next: Ctx = e.since(to, from)
         e.merge(next, k, flags)?

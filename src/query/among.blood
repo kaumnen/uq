@@ -1,0 +1,69 @@
+/// Tells if one of many nodes is the same as another.
+namespace uq
+
+/// Nodes by a hash that is the same for all that `Eval.same` takes for equal.
+pub struct Among {
+    priv ready: bool = false
+    priv seen: Map<u64, u32>
+    /// what is looked for is on the left of `same`, that matters when a key is there twice
+    priv left: bool
+    /// those without a hash
+    priv others: Vec<u32> = []
+}
+
+pub fn Among.new(left: bool) -> Among { Among { seen: Map.new(), left } }
+
+@inline
+priv fn Eval.is_it(e: Eval, id: u32, other: u32, left: bool) -> bool fails { Unsupported } {
+    if left { e.same(id, other)? } else { e.same(other, id)? }
+}
+
+/// `.None` when it has something in it that only `same` can tell.
+priv fn Eval.hash(e: Eval, id: u32, depth: u32) -> Option<u64> {
+    if depth > 200 { return .None }
+    let kind: yaml.Kind = e.kind(id)
+    if kind is .Scalar {
+        let tag: u16 = try { e.guess(id)? } catch { Unsupported { .. } => return .None }
+        return .Some(std.hash.xxh64(if tag == yaml.TAG_NULL { "" } else { e.value(id) }, tag.to_u64()))
+    }
+    if kind is .Alias || e.t.nodes[id].tag == yaml.TAG_NULL { return .None }
+    let h: u64 = if kind is .Map { 0x9e37_79b9_7f4a_7c15 } else { 0xc2b2_ae3d_27d4_eb4f }
+    let keys: Vec<u64> = []
+    let k: u32 = e.first(id)
+    while k != 0 {
+        let one: u64 = e.hash(k, depth + 1)?
+        if kind is .Map {
+            // in any order
+            keys.push(one)
+            k = e.next(k)
+            if k == 0 { return .None }
+            let value: u64 = e.hash(k, depth + 1)?
+            h = h.wrapping_add((one ^ value.rotate_left(23)).wrapping_mul(0x9e37_79b1_85eb_ca87))
+        } else { h = (h ^ one).wrapping_mul(0x100_0000_01b3).rotate_left(31) }
+        k = e.next(k)
+    }
+    // a key that is there twice counts once
+    keys.sort()
+    for i in 1..keys.len() { if keys[i] == keys[i - 1] { return .None } }
+    .Some(h)
+}
+
+/// Is `id` the same as one in `list`? `a` is for all calls with this list.
+pub fn Eval.is_among(e: Eval, id: u32, list: Vec<u32>, mut a: Among) -> bool fails { Unsupported } {
+    if list.len() > 16 && e.hash(id, 0) is .Some(h) {
+        if !a.ready {
+            a.ready = true
+            for i in 0..list.len() {
+                if e.hash(list[i], 0) is .Some(own) { if a.seen.lookup(own) is .None { a.seen.insert(own, list[i]) } } else { a.others.push(list[i]) }
+            }
+        }
+        let found: Option<u32> = a.seen.lookup(h)
+        if found is .Some(k) && e.is_it(id, k, a.left)? { return true }
+        if found is .None {
+            for i in 0..a.others.len() { if e.is_it(id, a.others[i], a.left)? { return true } }
+            return false
+        }
+    }
+    for i in 0..list.len() { if e.is_it(id, list[i], a.left)? { return true } }
+    false
+}

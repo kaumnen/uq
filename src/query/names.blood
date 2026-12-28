@@ -1,0 +1,86 @@
+/// Finds keys in maps with many of them.
+namespace uq
+
+/// So many pairs are compared one by one.
+priv const FEW: u32 = 32
+
+/// The keys of a map by their text. New pairs at its end are fine, after other changes it needs `forget`.
+pub struct Names {
+    priv map: u32 = 0
+    priv first: u32 = 0
+    /// the last key that is in `keys`
+    priv last: u32 = 0
+    /// a key is there twice, is `<<` or no scalar
+    pub odd: bool = false
+    priv keys: Map<u64, u32>
+}
+
+pub fn Names.new() -> Names { Names { keys: Map.new() } }
+
+pub fn Names.forget(mut n: Names) { n.map = 0 }
+
+@inline
+priv fn hash_of(b: [u8]) -> u64 { std.hash.xxh64(b, 0) }
+
+/// Adds the keys of `map` that are not in `n` yet.
+pub fn Eval.index(e: Eval, mut n: Names, map: u32) {
+    let k: u32 = e.first(map)
+    if n.map == map && n.first == k && n.last != 0 && e.t.nodes[n.last].parent == map { k = e.next(e.next(n.last)) } else {
+        n.keys.clear()
+        n.map = map
+        n.first = k
+        n.last = 0
+        n.odd = false
+    }
+    while k != 0 {
+        if !(e.kind(k) is .Scalar) || e.is_merge(k) { n.odd = true }
+        if e.kind(k) is .Scalar {
+            let h: u64 = hash_of(e.value(k))
+            if n.keys.lookup(h) is .Some(_) { n.odd = true } else { n.keys.insert(h, k) }
+        }
+        n.last = k
+        let v: u32 = e.next(k)
+        if v == 0 { n.odd = true; return }
+        k = e.next(v)
+    }
+}
+
+/// The key in `map` that equals node `key`, 0 when there is none. `n` is for all calls with the same map.
+pub fn Eval.find_key(e: Eval, map: u32, key: u32, mut n: Names) -> u32 fails { Unsupported } {
+    let k: u32 = e.first(map)
+    let i: u32 = 0
+    while k != 0 {
+        if i == FEW && e.kind(key) is .Scalar && e.guess(key)? != yaml.TAG_NULL {
+            e.index(mut n, map)
+            let .Some(found) = n.keys.lookup(hash_of(e.value(key))) else { return 0 }
+            if e.same(found, key)? { return found }
+        }
+        if e.same(k, key)? { return k }
+        i += 1
+        k = e.next(k)
+        if k != 0 { k = e.next(k) }
+    }
+    0
+}
+
+/// `traverse` for the only node of `c`, false when that has to do it.
+pub fn Eval.traverse_wide(mut e: Eval, c: Ctx, s: Step, flags: u32, mut n: Names) -> bool fails { Bad, Unsupported } {
+    let at: u32 = e.unalias(e.pool[c.at])?
+    if !(e.kind(at) is .Map) || e.is_null(at) || e.first(at) == 0 { return false }
+    let want: yaml.Text = if s.is_int { e.int_text(s.num) } else { s.text }
+    if e.text(want).eq("<<") || (flags & EXACT == 0 && is_glob(e.text(want))) { return false }
+    e.index(mut n, at)
+    if n.odd { return false }
+    if n.keys.lookup(hash_of(e.text(want))) is .Some(k) {
+        if !e.value(k).eq(e.text(want)) { return false }
+        let v: u32 = e.next(k)
+        if flags & WITH_KEYS != 0 { e.pool.push(k) }
+        if flags & NO_VALUES == 0 { e.pool.push(v) }
+        return true
+    }
+    if c.readonly || flags & NO_CREATE != 0 { return true }
+    let key: u32 = e.t.add(yaml.Node { text: want, tag: yaml.TAG_STR })
+    e.touch(at)?
+    e.create_at(Tail.after(at, e.next(n.last)), key, flags)
+    true
+}

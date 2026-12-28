@@ -109,18 +109,38 @@ priv fn map_values(mut e: Eval, c: Ctx, x: Exp) needs { World } fails { Bad, Uns
             e.pool.truncate(mark)
         }
         let k: u64 = n
+        let gone: Vec<u32> = []
         while k > 0 {
             k -= 1
-            let child: u32 = e.pool[from + k]
-            if new[k] != 0 { e.update(child, new[k], 0)?; continue }
-            match e.kind(id) {
-                .Map => e.delete_value(id, child)?
-                .Seq => if e.step(child) is .Some(s) { e.delete_item(id, s)? }
-                _ => {}
-            }
+            if new[k] != 0 { e.update(e.pool[from + k], new[k], 0)? } else { gone.push(e.pool[from + k]) }
+        }
+        gone.reverse()
+        if e.kind(id) is .Map { e.delete_values(id, gone)? }
+        if e.kind(id) is .Seq && !e.delete_many(id, gone)? {
+            gone.reverse()
+            for i in 0..gone.len() { if e.step(gone[i]) is .Some(s) { e.delete_item(id, s)? } }
         }
         e.pool.truncate(from)
     }
+}
+
+/// Takes out the pairs of `values`.
+priv fn Eval.delete_values(mut e: Eval, map: u32, values: Vec<u32>) fails { Unsupported } {
+    if values.len() == 0 { return }
+    e.touch(map)?
+    let k: u32 = e.first(map)
+    e.t.nodes[map].child = 0
+    let w: Tail = Tail { parent: map }
+    let i: u64 = 0
+    while k != 0 {
+        let v: u32 = e.next(k)
+        let next: u32 = e.next(v)
+        if i < values.len() && values[i] == v { i += 1 } else { e.link(mut w, k); e.link(mut w, v) }
+        k = next
+    }
+    e.move_key_comment(map)
+    // those from somewhere else
+    for j in i..values.len() { e.delete_value(map, values[j])? }
 }
 
 /// Takes out the pair of `value`.
@@ -287,10 +307,11 @@ priv fn op_pick(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad,
         let old: Vec<u32> = e.children(id)
         let new: u32 = e.copy_bare(id)
         let w: Tail = Tail { parent: new }
+        let names: Names = Names.new()
         if pick {
             for k in 0..which.len() {
                 if kind is .Map {
-                    let key: u32 = e.find_key(id, which[k])?
+                    let key: u32 = e.find_key(id, which[k], mut names)?
                     if key != 0 { let value: u32 = e.next(key); e.add_pair(mut w, key, value) }
                 } else {
                     let .Some(n) = parse_int(e.value(which[k])) else {
@@ -300,26 +321,18 @@ priv fn op_pick(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad,
                 }
             }
         } else if kind is .Map {
-            for k in 0..old.len() / 2 { if !e.is_in(old[k * 2], which)? { e.add_pair(mut w, old[k * 2], old[k * 2 + 1]) } }
+            let known: Among = Among.new(false)
+            for k in 0..old.len() / 2 { if !e.is_among(old[k * 2], which, mut known)? { e.add_pair(mut w, old[k * 2], old[k * 2 + 1]) } }
         } else {
-            for k in 0..old.len() { if !e.has_index(which, k.to_i64())? { e.add_item(mut w, old[k]) } }
+            let gone: Map<str, bool> = Map.new()
+            for k in 0..which.len() {
+                if e.kind(which[k]) is .Scalar && e.guess(which[k])? == yaml.TAG_INT { gone.insert(std.text.from_utf8_lossy(e.value(which[k])), true) }
+            }
+            for k in 0..old.len() { if gone.lookup("$k") is .None { e.add_item(mut w, old[k]) } }
         }
         e.pool.push(new)
     }
     e.since(c, from)
-}
-
-priv fn Eval.is_in(e: Eval, id: u32, list: Vec<u32>) -> bool fails { Unsupported } {
-    for i in 0..list.len() { if e.same(list[i], id)? { return true } }
-    false
-}
-
-priv fn Eval.has_index(e: Eval, list: Vec<u32>, index: i64) -> bool fails { Unsupported } {
-    let text: str = "$index"
-    for i in 0..list.len() {
-        if e.kind(list[i]) is .Scalar && e.value(list[i]).eq(text) && e.guess(list[i])? == yaml.TAG_INT { return true }
-    }
-    false
 }
 
 // `unique`, `unique_by` and `group_by`
@@ -453,9 +466,10 @@ priv fn Eval.contains(e: Eval, l: u32, r: u32) -> bool fails { Bad, Unsupported 
         .Map => {
             if !(e.kind(r) is .Map) { return false }
             let k: u32 = e.first(r)
+            let names: Names = Names.new()
             while k != 0 {
                 let v: u32 = e.next(k)
-                let found: u32 = e.find_key(l, k)?
+                let found: u32 = e.find_key(l, k, mut names)?
                 if found == 0 || !e.contains(e.next(found), v)? { return false }
                 k = e.next(v)
             }
@@ -464,7 +478,23 @@ priv fn Eval.contains(e: Eval, l: u32, r: u32) -> bool fails { Bad, Unsupported 
         .Seq => {
             if !(e.kind(r) is .Seq) { return e.has_item(l, r)? }
             let k: u32 = e.first(r)
-            while k != 0 { if !e.has_item(l, k)? { return false }; k = e.next(k) }
+            let plain: Map<u64, u32> = Map.new()
+            // only for lists of scalars
+            let all: bool = e.next(k) != 0
+            let i: u32 = if all { e.first(l) } else { 0 }
+            while i != 0 {
+                if e.kind(i) is .Scalar { plain.insert(std.hash.xxh64(e.value(i), e.tag(i).to_u64()), i) } else { all = false }
+                i = e.next(i)
+            }
+            while k != 0 {
+                let known: bool = false
+                if all && e.kind(k) is .Scalar && !e.is_null(k) {
+                    let found: Option<u32> = plain.lookup(std.hash.xxh64(e.value(k), e.tag(k).to_u64()))
+                    if found is .Some(j) { known = e.contains(j, k)? } else if e.tag(k) != yaml.TAG_STR { return false }
+                }
+                if !known && !e.has_item(l, k)? { return false }
+                k = e.next(k)
+            }
             true
         }
         .Scalar => {

@@ -22,21 +22,32 @@ pub fn Eval.write_csv(e: Eval, id: u32, comma: u8, mut out: std.bytes.Bytes) fai
         e.csv_row(names, comma, mut out)?
     }
     let row: u32 = first
+    let known: Names = Names.new()
+    e.index(mut known, first)
     while row != 0 {
         if e.kind(row) != e.kind(first) || !(e.kind(row) is .Map | .Seq) {
             fail Bad { msg: "CSV encoding only works for arrays of scalars or of flat maps, not for ${e.tag_name(row)}" }
         }
-        let cells: Vec<u32> = if e.kind(first) is .Seq { e.children(row) } else { e.csv_cells(row, names)? }
+        let cells: Vec<u32> = if e.kind(first) is .Seq { e.children(row) } else { e.csv_cells(row, names, !known.odd)? }
         e.csv_row(cells, comma, mut out)?
         row = e.next(row)
     }
 }
 
-/// What `map` has for `names`, 0 for nothing.
-priv fn Eval.csv_cells(e: Eval, map: u32, names: Vec<u32>) -> Vec<u32> fails { Unsupported } {
+/// What `map` has for `names`, 0 for nothing. With `unique` no name is there twice.
+priv fn Eval.csv_cells(e: Eval, map: u32, names: Vec<u32>, unique: bool) -> Vec<u32> fails { Unsupported } {
     let out: Vec<u32> = []
+    let known: Names = Names.new()
+    // most rows have the same keys in the same order
+    let k: u32 = if unique { e.first(map) } else { 0 }
     for i in 0..names.len() {
-        let key: u32 = e.find_key(map, names[i])?
+        if k != 0 && e.tag(names[i]) != yaml.TAG_NULL && e.same(k, names[i])? {
+            out.push(e.next(k))
+            k = e.next(e.next(k))
+            continue
+        }
+        k = 0
+        let key: u32 = e.find_key(map, names[i], mut known)?
         out.push(if key == 0 { 0 } else { e.next(key) })
     }
     out

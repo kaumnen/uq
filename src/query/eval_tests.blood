@@ -64,6 +64,26 @@ test "sorting mixes numbers and text like go" {
     }
 }
 
+test "wide maps and long lists" {
+    provide { Sealed } {
+        let doc: std.bytes.Bytes = std.bytes.Bytes.new()
+        doc.push_str("a:\n")
+        for i in 0..50u32 { doc.push_str("  k${i}: ${i}\n") }
+        doc.push_str("b:\n")
+        for i in 40..90u32 { doc.push_str("  k${i}: x\n") }
+        doc.push_str("  '3': y\n  3: z\n")
+        let s: str = doc.into_str_lossy()
+        assert answer(".a * .b | [length, .k39, .k40, .k89]", s) == "- 91\n- 39\n- x\n- x\n"
+        assert answer(".a + .b | [length, .k39, .k40, .[\"3\"]]", s) == "- 92\n- 39\n- x\n- z\n"
+        assert answer("(.b | keys) as $$k | .a | omit($$k) | [length, .k39, .k40]", s) == "- 40\n- 39\n- null\n"
+        assert answer("[.a[]] - [.a[] | select(. % 2 == 0)] | [length, .[1]]", s) == "- 25\n- 3\n"
+        assert answer("[.a[]] as $$l | $$l | (contains([$$l[] | select(. > 9)]), contains($$l + 77))", s) == "true\nfalse\n"
+        assert answer("del(.a[] | select(. > 1)) | .a", s) == "k0: 0\nk1: 1\n"
+        assert answer("[.a[]] | del(.[] | select(. > 1 and . < 48)) | [.[], .[2] | path | .[-1]]", s) == "- 0\n- 1\n- 48\n- 49\n- 2\n"
+        assert answer("[.a] | @csv | split(\"\\n\") | .[1] | split(\",\") | [length, .[49]]", s) == "- 50\n- \"49\"\n"
+    }
+}
+
 test "a list joined with itself counts once" {
     provide { Sealed } {
         assert answer("[(.a = 1), (.b = 2)] | length", "{}\n") == "1\n"

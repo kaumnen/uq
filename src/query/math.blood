@@ -183,9 +183,10 @@ priv fn Eval.add_maps(mut e: Eval, l: u32, r: u32) -> u32 fails { Unsupported } 
     let w: Tail = Tail { parent: new }
     e.add_all(mut w, l)
     let k: u32 = e.first(r)
+    let names: Names = Names.new()
     while k != 0 {
         let v: u32 = e.next(k)
-        let found: u32 = e.find_key(new, k)?
+        let found: u32 = e.find_key(new, k, mut names)?
         if found == 0 { e.add_pair(mut w, k, v) } else {
             let old: u32 = e.next(found)
             let value: u32 = e.copy_to(old, v)
@@ -224,10 +225,10 @@ priv fn Eval.subtract_lists(mut e: Eval, l: u32, r: u32) -> u32 fails { Unsuppor
     let new: u32 = e.copy_bare(l)
     let w: Tail = Tail { parent: new }
     let k: u32 = e.first(l)
+    let gone: Vec<u32> = e.children(r)
+    let known: Among = Among.new(true)
     while k != 0 {
-        let other: u32 = e.first(r)
-        while other != 0 && !e.same(k, other)? { other = e.next(other) }
-        if other == 0 { let item: u32 = e.share(k); e.link(mut w, item) }
+        if !e.is_among(k, gone, mut known)? { let item: u32 = e.share(k); e.link(mut w, item) }
         k = e.next(k)
     }
     new

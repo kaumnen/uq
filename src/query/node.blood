@@ -97,6 +97,9 @@ pub struct Tail {
     pub count: u32 = 0
 }
 
+/// `last` is the last child of `parent`.
+pub fn Tail.after(parent: u32, last: u32) -> Tail { Tail { parent, last, count: 1 } }
+
 pub fn Eval.tail(e: Eval, id: u32) -> Tail {
     let w: Tail = Tail { parent: id }
     let k: u32 = e.first(id)
@@ -468,22 +471,13 @@ pub fn Eval.same(e: Eval, a: u32, b: u32) -> bool fails { Unsupported } {
         }
         return true
     }
+    let names: Names = Names.new()
     while k != 0 {
         let v: u32 = e.next(k)
-        let found: u32 = e.find_key(b, k)?
+        let found: u32 = e.find_key(b, k, mut names)?
         if found == 0 || !e.same(v, e.next(found))? { return false }
         k = e.next(v)
     }
     true
 }
 
-/// The key in `map` that equals node `key`, 0 when there is none.
-pub fn Eval.find_key(e: Eval, map: u32, key: u32) -> u32 fails { Unsupported } {
-    let k: u32 = e.first(map)
-    while k != 0 {
-        if e.same(k, key)? { return k }
-        k = e.next(k)
-        if k != 0 { k = e.next(k) }
-    }
-    0
-}
