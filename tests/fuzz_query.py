@@ -606,6 +606,8 @@ NULL_IN_XML = re.compile(r"(@xml\b|to_xml).*(@xmld|from_xml)", re.S)
 DELETED_KEY = re.compile(r"\bkey\b.*\bdel\(\s*\.\s*\)", re.S)
 # `327663360` is `3.2766336e+08` in yq
 LONG_NUMBER = re.compile(r"/.*\blength\b", re.S)
+# infinity is `.inf` and still a number when that is read again, `+Inf` from yq is text then
+READ_AGAIN = re.compile(r"@yamld|from_?yaml|@jsond|from_?json", re.I)
 # with it yq finds a merged key again that another one has replaced
 SPLIT_MERGE = re.compile(r"split_?doc", re.I)
 # with two documents in `ea` `[1]` is `[1, 1]` in yq, and `1 as $x` runs twice
@@ -946,7 +948,8 @@ def check(yq, uq, case, timeout=TIMEOUT):
     inner = [m[0][1:-1].replace('\\"', '"') for m in re.finditer(STRING, row["expr"])] if "eval" in row["expr"] else []
     fixed = (case.doc2 or "ea" in case.flags) and any(FIXED_LIST.search(re.sub(STRING, "0", x)) for x in [row["expr"], *inner])
     sorted_twice = kind == "wrong" and SORT_KEYS.search(row["expr"]) and any(has_key_twice(uq, x) for x in (case.doc, case.doc2, want[1]))
-    return "different on purpose" if kind == "wrong" and (sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
+    infinite = READ_AGAIN.search(row["expr"]) and re.search(r"[+-]Inf|NaN", want[1])
+    return "different on purpose" if kind == "wrong" and (infinite or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
 
 
 def shrink(yq, uq, case, want, got):
