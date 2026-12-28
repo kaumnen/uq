@@ -74,6 +74,19 @@ pub struct TomlEdits {
     /// the expression removed all comments
     priv strip: bool = false
     priv depth: u32 = 0
+    /// a place in the file and where its line starts
+    priv seen: u64 = 0
+    priv seen_line: u64 = 0
+}
+
+/// `line_start`, fast for places one after the other in a long line.
+pub fn TomlEdits.line_of(mut d: TomlEdits, s: [u8], at: u64) -> u64 {
+    if at < d.seen { return line_start(s, at) }
+    let i: u64 = at
+    while i > d.seen && s[i - 1] != '\n' { i -= 1 }
+    if i > d.seen { d.seen_line = i }
+    d.seen = at
+    d.seen_line
 }
 
 /// `s` is the file, `old` and `spans` what was read from it and `new` what the expression made of `was_root`, with its text in `src`.

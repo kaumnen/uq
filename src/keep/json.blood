@@ -189,7 +189,7 @@ pub fn Keep.same_foot(k: Keep, t: uq.yaml.Tree, s: [u8], old: u32, new: u32) -> 
 // Where things are.
 
 /// Nothing but blanks up to the end of the line.
-priv fn ends_line(s: [u8], at: u64) -> bool { skip_blanks(s, at) >= line_end(s, at) }
+priv fn ends_line(s: [u8], at: u64) -> bool { is_line_end(s, skip_blanks(s, at)) }
 
 priv fn has_break(s: [u8], from: u64, to: u64) -> bool { std.bytes.find_byte(s, from, to, '\n') < to }
 
@@ -322,8 +322,11 @@ pub fn Keep.json_value(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, new:
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let root: bool = old == k.b.root
     k.put_json(t, s, new, 0, flat || root && a.child != 0 && k.json.flat, mut out)?
-    let from: u64 = line_start(s, at)
-    let text: uq.yaml.Text = k.put(with_base(out.view_of(), s[from..skip_blanks(s, from)]).view_of())
+    if has_break(out.view_of(), 0, out.len()) {
+        let from: u64 = line_start(s, at)
+        out = with_base(out.view_of(), s[from..skip_blanks(s, from)])
+    }
+    let text: uq.yaml.Text = k.put(out.view_of())
     k.replace(s, at, k.end(old), text, VALUE)
 }
 
@@ -396,17 +399,18 @@ pub fn Keep.json_entries(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, ne
         let like: u64 = after ?? 0
         let a: Around = around[like]
         let own: bool = starts_line(s, a.top) && ends_line(s, a.tail)
-        let text: std.bytes.Bytes = k.new_entry(t, s, fresh[i], Fit { comma: comma, flat: !own }, s[line_start(s, a.top)..a.top])?
+        let base: [u8] = if own { s[line_start(s, a.top)..a.top] } else { "" }
+        let text: std.bytes.Bytes = k.new_entry(t, s, fresh[i], Fit { comma: comma, flat: !own }, base)?
         let all: std.bytes.Bytes = std.bytes.Bytes.new()
         if after is .Some(_) {
-            if own { all.push_byte('\n'); all.push_bytes(s[line_start(s, a.top)..a.top]) } else if k.json.comma { all.push_byte(' ') }
+            if own { all.push_byte('\n'); all.push_bytes(base) } else if k.json.comma { all.push_byte(' ') }
             all.push_bytes(text.view_of())
             let at: u64 = if own { line_end(s, a.tail) } else { a.tail }
             let put: uq.yaml.Text = k.put(all.view_of())
             k.edits.push(Edit { at: at, end: at, text: put, rank: BELOW })
         } else {
             all.push_bytes(text.view_of())
-            if own { all.push_byte('\n'); all.push_bytes(s[line_start(s, a.top)..a.top]) } else if k.json.comma { all.push_byte(' ') }
+            if own { all.push_byte('\n'); all.push_bytes(base) } else if k.json.comma { all.push_byte(' ') }
             let put: uq.yaml.Text = k.put(all.view_of())
             k.edits.push(Edit { at: a.top, end: a.top, text: put, rank: NEW })
         }

@@ -43,7 +43,7 @@ pub fn TomlEdits.value(mut d: TomlEdits, x: Toml, id: u32, old: u32, new: u32) f
         d.depth = mark.3
     }
     d.notes = take(d.notes, x.marks(from, to))
-    let line: u64 = std.num.max(line_start(x.s, from), x.start)
+    let line: u64 = std.num.max(d.line_of(x.s, from), x.start)
     let text: std.bytes.Bytes = d.value_text(x, new, id, x.is_single(id) ?? false, x.s.view_of()[line..skip_blanks(x.s, line)])?
     let put: uq.yaml.Text = d.k.put(text.view_of())
     d.k.replace(x.s, from, to, put, VALUE)
@@ -187,7 +187,7 @@ priv fn Toml.cells(x: Toml, id: u32) -> Vec<Cell> fails { NoWay } {
         if comma != 0 && toml_has_break(s, end, comma) { fail NoWay {} }
         let after: u64 = if comma != 0 { comma + 1 } else { end }
         let rest: u64 = skip_blanks(s, after)
-        let alone: bool = starts_line(s, at) && (rest >= line_end(s, after) || s[rest] == '#')
+        let alone: bool = starts_line(s, at) && (is_line_end(s, rest) || s[rest] == '#')
         out.push(Cell { at: at, end: end, val: v, comma: comma, after: after, alone: alone })
         c = x.old.nodes[v].next
     }
@@ -283,7 +283,7 @@ priv fn TomlEdits.cell(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>, i: 
 
 /// The comment of an item: the first one between `from` and it, also when that is behind the item before it.
 priv fn TomlEdits.cell_note(mut d: TomlEdits, x: Toml, from: u64, c: Cell, old: u32, new: u32) fails { NoWay } {
-    let line: u64 = line_start(x.s, c.at)
+    let line: u64 = d.line_of(x.s, c.at)
     let text: std.bytes.Bytes = toml_note_lines(x.new, x.src, new, x.s.view_of()[line..c.at])
     if text.len() > 0 && !c.alone { fail NoWay {} }
     let was: u64 = sum_notes(x.old.bytes(x.s, x.old.extra(old).head))
@@ -351,7 +351,7 @@ priv fn TomlEdits.add_pieces(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell
     pieces: Vec<Piece>, trail: bool) fails { NoWay } {
     let s: [u8] = x.s
     let c: Cell = cells[if after != NOWHERE { after } else { next }]
-    let line: u64 = line_start(s, c.at)
+    let line: u64 = d.line_of(s, c.at)
     let close: u64 = x.spans.ends[id.to_u64()] - 1
     // the bracket is behind the last item
     let hangs: bool = !c.alone && after != NOWHERE && after + 1 == cells.len() && after > 0 && starts_line(s, c.at)
@@ -389,7 +389,7 @@ priv fn TomlEdits.drop_cells(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell
         let next: u64 = j + 1
         let near: bool = next < cells.len() && !toml_has_break(s, last.end, cells[next].at)
         let rest: u64 = skip_blanks(s, last.after)
-        if starts_line(s, first.at) && !near && (rest >= line_end(s, last.after) || s[rest] == '#') {
+        if starts_line(s, first.at) && !near && (is_line_end(s, rest) || s[rest] == '#') {
             d.cut(x, x.cell_head(id, cells, i), next_line(s, last.after))
         } else if near { d.cut_inside(x, first.at, cells[next].at) }
         else if i > 0 && !toml_has_break(s, cells[i - 1].end, first.at) { d.cut_inside(x, cells[i - 1].after, last.after) }

@@ -391,6 +391,9 @@ priv fn trim_left(s: [u8], at: u64) -> u64 {
     i
 }
 
+/// nothing more on the line of `i`
+priv fn is_line_end(s: [u8], i: u64) -> bool { i >= s.len || s[i] == '\n' || (s[i] == '\r' && (i + 1 == s.len || s[i + 1] == '\n')) }
+
 /// only blanks before it on its line
 priv fn starts_line(s: [u8], at: u64) -> bool {
     let i: u64 = trim_left(s, at)
