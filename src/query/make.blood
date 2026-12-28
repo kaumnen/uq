@@ -125,7 +125,9 @@ priv fn op_collect(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { B
     let out: Vec<u32> = []
     let all: bool = e.is_together(c)
     let w: Tail = Tail { parent: 0 }
-    for i in 0..c.len {
+    // `[0]` is not `[0, 0]` for two documents
+    let n: u32 = if all && c.len > 1 && e.is_fixed(x.rhs) { 1 } else { c.len }
+    for i in 0..n {
         let id: u32 = e.pool[c.at + i]
         if i == 0 || !all {
             let new: u32 = if all { e.t.add(yaml.Node { kind: .Seq, tag: yaml.TAG_SEQ }) }
@@ -140,6 +142,22 @@ priv fn op_collect(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { B
         e.pool.truncate(mark)
     }
     e.list(c, out)
+}
+
+/// Does an expression give the same whatever the input is?
+pub fn Eval.is_fixed(e: Eval, id: u32) -> bool {
+    // nothing stands for `.`
+    if id == 0 { return false }
+    let x: Exp = e.exps[id]
+    match x.op {
+        .Value | .Empty | .Variable | .Env => true
+        .Interpolate => !contains(e.text(x.text), "\\(")
+        .Collect => e.is_fixed(x.rhs)
+        // `{a: b}`
+        .ShortPipe => e.exps[x.rhs].op == Op.CollectObject && e.is_fixed(x.lhs)
+        .Union | .CreateMap | .Add | .Subtract | .Multiply | .Divide | .Modulo => e.is_fixed(x.lhs) && e.is_fixed(x.rhs)
+        _ => false
+    }
 }
 
 /// `[.a, .b]` of a list that is already there.

@@ -131,3 +131,42 @@ test "a key for a list tagged as null" {
         assert answer(".a = 1", "!!null [1]\n") == "unsupported"
     }
 }
+
+/// The same for `eval-all` and two files.
+priv fn answer_all(expr: str, one: str, two: str) -> str needs { World, Posix, std.sys.Stdio } {
+    let w: Work = Work { e: Eval.new(), p: Printer.new() }
+    let o: Opts = Opts { files: ["1.yml", "2.yml"], together: true, no_doc: true }
+    try {
+        w.exp = w.e.parse(expr)?
+        w.e.opts = o.clone()
+        w.e.files.push("1.yml")
+        file(mut w, std.slice.to_vec(one), 0, o)?
+        w.e.files.push("2.yml")
+        file(mut w, std.slice.to_vec(two), 1, o)?
+        let roots: Vec<u32> = std.mem.take(mut w.roots)
+        results(mut w, roots, o)?
+        w.p.out.into_str_lossy()
+    } catch {
+        Bad { .. } => "bad"
+        Unsupported { .. } => "unsupported"
+        std.sys.IoError { .. } => "io"
+    }
+}
+
+test "constants count once for all files" {
+    provide { Sealed } {
+        let one: str = "a: [1, 2]\n"
+        let two: str = "a: [3, 4]\n"
+        assert answer_all(".a[0]", one, two) == "1\n3\n"
+        assert answer_all("0 as $$i | .a[$$i]", one, two) == "1\n3\n"
+        assert answer_all(".a[0] |= . + 1", one, two) == "a: [2, 2]\na: [4, 4]\n"
+        assert answer_all("del(.a[0])", one, two) == "a: [2]\na: [4]\n"
+        assert answer_all(".a += [\"x\", {\"y\": 5}] | .a[-1].y", one, two) == "5\n5\n"
+        assert answer_all(".a = [7, \"b\"] | .a | length", one, two) == "2\n2\n"
+        // these look at the files
+        assert answer_all("[.a[0]] | .[]", one, two) == "1\n3\n"
+        assert answer_all("[\"\\(.a[1])\"] | .[]", one, two) == "2\n4\n"
+        assert answer_all("[0, .a[0]] | .[]", one, two) == "0\n1\n0\n3\n"
+        assert answer_all(".a[select(fi == 1) | .i]", one, "a: [3, 4]\ni: 1\n") == "2\n4\n"
+    }
+}

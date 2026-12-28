@@ -425,6 +425,17 @@ host: db.example.com # only for tests
 port: 5432
 ```
 
+A list in brackets collects from all files:
+
+```sh
+uq ea '[.db.host]' app.yaml prod.yaml
+```
+
+```yaml
+- localhost # only for tests
+- db.example.com
+```
+
 ## Comments, anchors and styles
 
 Comments stay when you change something. They can be read and changed too:

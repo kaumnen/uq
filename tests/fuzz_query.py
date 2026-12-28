@@ -608,6 +608,8 @@ DELETED_KEY = re.compile(r"\bkey\b.*\bdel\(\s*\.\s*\)", re.S)
 LONG_NUMBER = re.compile(r"/.*\blength\b", re.S)
 # with it yq finds a merged key again that another one has replaced
 SPLIT_MERGE = re.compile(r"split_?doc", re.I)
+# with two documents in `ea` `[1]` is `[1, 1]` in yq, and `1 as $x` runs twice
+FIXED_LIST = re.compile(r"\[(?:[-+*/%\s,(){}:\[\]\d$]|(?<=\d)\.\d|\b(?:true|false|null|(?:str)?env|[A-Z_]+)\b|(?<=\$)\w+)+\]|(?:\d|\btrue|\bfalse|\bnull|\$\w+)\)*\s*as\s*\$")
 
 
 def on_purpose(expr):
@@ -933,7 +935,9 @@ def check(yq, uq, case, timeout=TIMEOUT):
     lost_row = (want[0], got[0]) == (1, 0) and LOST_ROW.search(row["expr"])
     no_text = (want[0], got[0]) == (0, 1) and NULL_IN_XML.search(row["expr"])
     merged = "<<" in case.doc + case.doc2 + row["expr"] and SPLIT_MERGE.search(row["expr"])
-    return "different on purpose" if kind == "wrong" and (lost_row or no_text or merged or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
+    inner = [m[0][1:-1].replace('\\"', '"') for m in re.finditer(STRING, row["expr"])] if "eval" in row["expr"] else []
+    fixed = (case.doc2 or "ea" in case.flags) and any(FIXED_LIST.search(re.sub(STRING, "0", x)) for x in [row["expr"], *inner])
+    return "different on purpose" if kind == "wrong" and (lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
 
 
 def shrink(yq, uq, case, want, got):

@@ -310,7 +310,9 @@ priv fn op_bind(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad,
 
 priv fn bind_all(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad, Unsupported } {
     let bind: Exp = e.exps[x.lhs]
-    let l: Ctx = run(mut e, c.reading(), bind.lhs)?
+    // `0 as $x` is one value for all documents
+    let from: Ctx = if c.len > 1 && e.is_fixed(bind.lhs) { Ctx { len: 1, ..c } } else { c }
+    let l: Ctx = run(mut e, from.reading(), bind.lhs)?
     let name: Exp = e.exps[bind.rhs]
     if name.op != Op.Variable { fail Bad { msg: "after `as` comes a variable, like $$x" } }
     if l.len == 0 { return run(mut e, c, x.rhs)? }
