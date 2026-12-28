@@ -124,6 +124,8 @@ pub struct Origin {
     pub lead: Text = Text {}
     /// `eval-all`: operators see all roots at once
     pub together: bool = false
+    /// a new map, all else is from the document it was made for
+    pub made: bool = false
 }
 
 /// Text in the side buffer that was written in another way in the input.

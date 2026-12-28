@@ -183,7 +183,7 @@ priv fn op_create_map(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails 
         for k in 0..r.len {
             let map: u32 = e.pool[r.at + k]
             if home.line != 0 || home.doc != 0 || home.name.len > 0 {
-                e.set_origin(map, yaml.Origin { lead: yaml.Text {}, together: false, ..home })
+                e.set_origin(map, yaml.Origin { lead: yaml.Text {}, together: false, made: true, ..home })
             }
             e.link_item(mut v, map)
         }

@@ -63,7 +63,10 @@ priv fn Printer.whole(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std
 }
 
 /// Is it all of a document that was read?
-priv fn Eval.is_document(e: Eval, id: u32) -> bool { e.t.nodes[id].parent == 0 && e.origin(id).line != 0 }
+priv fn Eval.is_document(e: Eval, id: u32) -> bool {
+    let o: yaml.Origin = e.origin(id)
+    e.t.nodes[id].parent == 0 && o.line != 0 && !o.made
+}
 
 /// Lists in TOML and HCL and single rows in CSV can be printed, but they are no files.
 priv fn Eval.check_file(e: Eval, id: u32, format: Format) fails { Bad } {

@@ -91,6 +91,7 @@ test "one row of csv" {
         assert converted_with(o, rows, ".[] | select(.a == 1)") == "1,\"x,y\"\n"
         assert converted_with(o, rows, ".[]") == "1,\"x,y\"\n2,\n"
         assert converted_with(o, rows, ".[0] | {}") == ""
+        assert converted_with(o, rows, ".[] | {\"b\": .b, \"a\": .a}") == "\"x,y\",1\n,2\n"
         assert converted_with(o, rows, ".[0].b = [1] | .[0]") == "bad"
         // the names would be lost
         assert converted(.Yaml, .Csv, "a: 1\n") == "bad"
