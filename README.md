@@ -147,7 +147,7 @@ uq stops with exit code 3 when it can't do something. Found a bug? Please [open 
 
 ## Build
 
-With Blood 0.0.22:
+With Blood 0.0.25:
 
 ```
 blood build uq.main -o uq
