@@ -417,6 +417,15 @@ def examples(uq):
     wrong = 0
     with tempfile.TemporaryDirectory() as cwd:
         name = os.path.join(cwd, "a.nt")
+        for text in (b"\n", b"\r\n", b" \r\n\r\n"):
+            with open(name, "wb") as f:
+                f.write(text)
+            run(uq, ["-i", ".", "a.nt"], cwd=cwd)
+            with open(name, "rb") as f:
+                got = f.read()
+            if got != text:
+                wrong += 1
+                print(f"{text} is {got} after -i")
         for end in ("\n", "\r\n"):
             for expr, gone, new in EDITS:
                 with open(name, "wb") as f:

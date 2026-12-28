@@ -360,7 +360,11 @@ pub fn lost_text(names: Vec<str>) -> str {
 priv fn new_text(mut w: Work, o: Opts) -> std.bytes.Bytes needs { World, Posix } fails { Bad, Unsupported } {
     if std.mem.take(mut w.edited) is .Some(b) { return b }
     // nothing but empty lines
-    if w.by_rows && w.docs == 0 && w.p.out.len() == 0 { return copy_of(w.e.src) }
+    if w.by_rows && w.docs == 0 && w.p.out.len() == 0 {
+        let b: std.bytes.Bytes = copy_of(w.e.src)
+        w.keep.put_cr(mut b)
+        return b
+    }
     if std.mem.take(mut w.before) is .Some(old) { if by_rows(mut w, old, o) is .Some(b) { w.keep.put_cr(mut b); return b } }
     let text: Option<std.bytes.Bytes> = if !w.keep.on { .None } else if is_json(o.input) { w.keep.finish_json(w.e.src.view_range(0, w.first)) }
         else { w.keep.finish(w.e.src.view_range(0, w.first), o.header) }
