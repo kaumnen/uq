@@ -201,6 +201,8 @@ def tools(s, root):
         ("convert", dict(file="sub/data.json", output_format="yaml"), "a:\n  - 1\n  - 2\n"),
         ("convert", dict(text="a,b\n1,2\n", input_format="csv", output_format="json"), '[\n  {\n    "a": 1,\n    "b": 2\n  }\n]\n'),
         ("convert", dict(text="a: {b: c d}", output_format="shell"), "a_b='c d'\n"),
+        ("convert", dict(text="a: 1\nb: [2]", output_format="ini"),
+         "a = 1\n\nan INI file can't have a list, or a map in a section, left out: b"),
         ("query", dict(text="a = [1]", input_format="toml", output_format="toml", expression=".a"), "[1]\n"),
         ("outline", dict(file="app.yaml"), "map, 3 keys\n  name: string\n  image: map, 2 keys\n    repo: string\n    tag: string\n"
                                            "  users: list, 2 items\n    [0]: map, 2 keys\n"),

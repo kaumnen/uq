@@ -103,8 +103,10 @@ priv fn edit(file: [u8], o: Options, was_root: u32, mut t: uq.yaml.Tree, src: [u
     let old: uq.yaml.Tree = uq.yaml.Tree.new()
     let r: Reader = look(s, Options { keep_signs: true, ..o.clone() }, mut old)?
     r.file.expand(mut old, s)?
+    // stays empty, such keys fail here
+    let lost: Vec<Lost> = []
     let e: Editor = Editor {
-        s: s, o: o.clone(), shift: was_root - r.root, r: r, old: old, new: collect(mut t, src, root, true)?, from: Map.new(), homes: Map.new()
+        s: s, o: o.clone(), shift: was_root - r.root, r: r, old: old, new: collect(mut t, src, root, true, mut lost)?, from: Map.new(), homes: Map.new()
         text: std.bytes.Bytes.new(), signs: Signs.new(t, src, true), line_break: line_break
         out: std.bytes.Bytes.with_capacity(file.len + 256)
     }

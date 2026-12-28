@@ -39,10 +39,10 @@ priv fn tool_run(data: [u8], expr: str, o: Opts, print: bool = true, edits: bool
     w
 }
 
-/// What `expr` makes of `data`.
-pub fn tool_text(data: [u8], expr: str, o: Opts) -> std.bytes.Bytes needs { World, Posix, std.sys.Stdio } fails { Bad, Unsupported } {
+/// What `expr` makes of `data`, and a warning.
+pub fn tool_text(data: [u8], expr: str, o: Opts) -> (std.bytes.Bytes, str) needs { World, Posix, std.sys.Stdio } fails { Bad, Unsupported } {
     let w: Work = tool_run(data, expr, o)?
-    std.mem.replace(mut w.p.out, std.bytes.Bytes.new())
+    (std.mem.replace(mut w.p.out, std.bytes.Bytes.new()), if w.e.lost.len() > 0 { lost_text(w.e.lost) } else { "" })
 }
 
 /// The new text of a file for `edit`, the same as `-i` writes.

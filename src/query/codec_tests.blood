@@ -99,6 +99,22 @@ test "one row of csv" {
     }
 }
 
+test "what ini leaves out" {
+    provide { Sealed } {
+        let w: Work = Work { e: Eval.new(), p: Printer.new() }
+        w.exp = w.e.parse(".") ?? 0
+        let o: Opts = Opts { output: .Ini }
+        w.e.opts = o.clone()
+        let doc: str = "a: [1]\nb: {c: {d: 1}, e: 1, \"f g\": []}\nh: 1\n---\na: [2]\n"
+        assert (file(mut w, std.slice.to_vec(doc), 0, o) ?? ()) == ()
+        assert w.e.lost == ["a", "b.c", "b.\"f g\""]
+        assert lost_text(["a", "b.c"]).ends_with("left out: a, b.c")
+        let many: Vec<str> = []
+        for i in 0..12 { many.push("k$i") }
+        assert lost_text(many).ends_with("k8, k9 and 2 more")
+    }
+}
+
 test "properties" {
     provide { Sealed } {
         let props: str = "# one\na.b = 1\na.c : x \\\n  y\nl.0=\\u00e9\n"

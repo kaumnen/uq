@@ -36,6 +36,8 @@ pub struct Eval {
     pub pool: Vec<u32> = []
     priv vars: Vec<Var> = [Var {}]
     pub files: Vec<str> = []
+    /// what INI output has no place for, `section.key`
+    pub lost: Vec<str> = []
     /// `--yaml-fix-merge-anchor-to-spec`
     pub merge_to_spec: bool = false
     pub opts: Opts = Opts {}

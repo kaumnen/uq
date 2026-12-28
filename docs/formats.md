@@ -522,7 +522,19 @@ password = `a;b`
 size = 10
 ```
 
-Lists, and maps in a section, have no place in an INI file: an expression that adds one fails. From other formats uq writes what fits and leaves them out.
+Lists, and maps in a section, have no place in an INI file: an expression that adds one fails. From other formats uq writes what fits and warns about the rest on stderr.
+
+```sh
+uq -o ini app.yaml
+```
+
+```ini
+name = shop
+
+[db]
+host = localhost ; only for tests
+Warning: an INI file can't have a list, or a map in a section, left out: db.ports
+```
 
 A comment starts with `;` or `#`, and new ones get the sign that the file has. One above a section or key belongs to that key: `.db | key | head_comment` reads it and `.db head_comment = "new"` sets it.
 

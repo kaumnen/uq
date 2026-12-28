@@ -107,7 +107,7 @@ priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
                 let depth: Option<u64> = if args.get_view("depth") is .Some(d) { d.as_u64() } else { .None }
                 r.text = uq.outline(old, expr, depth ?? 2, LIMIT, o)?
             }
-            _ => { r.text = uq.tool_text(old, expr, o)? }
+            _ => { let (text, warning) = uq.tool_text(old, expr, o)?; r.text = text; r.note = warning }
         }
     }
     if tool == "edit" {
@@ -123,11 +123,12 @@ priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
     if all == 0 { r.text.push_str("no results") }
     if cut(mut r.text, LIMIT) {
         let what: str = "cut after ${r.text.len()} of $all bytes"
-        r.note = match tool {
+        let cut_note: str = match tool {
             "edit" => "The file was changed, only this diff is $what."
             "convert" => "This is $what, not the whole document. Use query with output_format to convert a part of it."
             _ => "This is $what. Ask for less, for example with `keys`, `length`, `.[0:20]` or `pick([\"a\", \"b\"])`. outline shows what there is."
         }
+        r.note = if r.note == "" { cut_note } else { "${r.note}\n$cut_note" }
     }
     r
 }

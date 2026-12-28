@@ -339,9 +339,20 @@ priv fn start(args: Vec<str>) needs { World, std.sys.Stdio, Posix, std.os.Libc }
         _ => ?
     }
     if !o.in_place { flush(mut w.p)? }
+    if w.e.lost.len() > 0 { std.sys.Stdio.eprintln("Warning: ${lost_text(w.e.lost)}") }
     if o.exit_status && !w.p.matched { fail Bad { msg: "no matches found" } }
     if !o.in_place { return }
     save(o.files[0], new_text(mut w, o)?.view_of())?
+}
+
+/// So many of the names are shown.
+priv const LOST: u64 = 10
+
+/// For keys that INI output doesn't have.
+pub fn lost_text(names: Vec<str>) -> str {
+    let more: str = if names.len() > LOST { " and ${names.len() - LOST} more" } else { "" }
+    let shown: str = std.text.join(names.slice(0, std.num.min(names.len(), LOST)), ", ")
+    "an INI file can't have a list, or a map in a section, left out: $shown$more"
 }
 
 /// What `-i` writes: the old text with the edits in it, or all that was printed.

@@ -36,7 +36,7 @@ pub fn Eval.write(mut e: Eval, id: u32, how: How, mut out: std.bytes.Bytes)
             if how.colors && !(e.kind(id) is .Scalar) { add_colors(mut out, from, how.format, !(e.kind(id) is .Map)) }
             return
         }
-        .Ini => { let own: bool = e.opts.input == Format.Ini; return ini.emit(mut e.t, e.src.view_of(), id, own, mut out)? }
+        .Ini => return e.write_ini(id, mut out)?
         .Csv | .Tsv | .Props => if !(e.kind(id) is .Scalar) {
             if how.format == Format.Props { return e.write_props(id, !how.unwrap, mut out)? }
             return e.write_csv(id, if how.format == Format.Csv { e.opts.comma } else { '\t' }, mut out)?
@@ -59,6 +59,16 @@ pub fn Eval.write(mut e: Eval, id: u32, how: How, mut out: std.bytes.Bytes)
     }
     out.push_bytes(e.value(id))
     out.push_byte('\n')
+}
+
+priv fn Eval.write_ini(mut e: Eval, id: u32, mut out: std.bytes.Bytes) fails { Bad } {
+    let lost: Vec<ini.Lost> = []
+    ini.emit(mut e.t, e.src.view_of(), id, e.opts.input == Format.Ini, mut lost, mut out)?
+    for i in 0..lost.len() {
+        let key: str = shorten(e.text(lost[i].key))
+        let name: str = if lost[i].section.len == 0 { key } else { "${shorten(e.text(lost[i].section))}.$key" }
+        if !e.lost.contains(name) { e.lost.push(name) }
+    }
 }
 
 pub fn Eval.write_yaml(e: Eval, id: u32, how: How, mut out: std.bytes.Bytes) fails { Bad } {
