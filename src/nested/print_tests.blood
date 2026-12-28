@@ -1,0 +1,26 @@
+namespace uq
+
+test "prints nestedtext" {
+    provide { Sealed } {
+        assert converted(.Yaml, .Nested, "a: 1.50\nb: ~\nc: \"x\\ny\\n\"\nd: [1, [], {e: f}]\n") ==
+            "a: 1.50\nb:\nc:\n  > x\n  > y\n  >\nd:\n  - 1\n  -\n    []\n  -\n    e: f\n"
+        assert converted(.Yaml, .Nested, "'- a': 1\n'b: c': 2\n' d': 3\n'': 4\n'[e': 5\n'f:': 6\n") ==
+            ": - a\n  > 1\n: b: c\n  > 2\n:  d\n  > 3\n:\n  > 4\n: [e\n  > 5\nf:: 6\n"
+        assert converted(.Yaml, .Nested, "{}") == "{}\n"
+        assert converted(.Yaml, .Nested, "x") == "> x\n"
+        assert converted(.Yaml, .Nested, "~") == ""
+        assert converted(.Yaml, .Nested, "a: 1\na: 2\n") == "bad"
+        assert converted(.Yaml, .Nested, "[a]: 1\n") == "bad"
+    }
+}
+
+test "nestedtext keeps its layout" {
+    provide { Sealed } {
+        let doc: str = "# top\n\n# a\na:\n  [1, {b: c}, ]\n# below a\n\nd:\n  # e\n  > f\n: g\n  > h\n\n# end\n"
+        assert converted(.Nested, .Nested, doc) == doc
+        assert converted(.Nested, .Nested, "a :\n    b:  c\n") == "a:\n  b:  c\n"
+        assert converted(.Yaml, .Nested, "# a\nb: c # d\ne: # f\n  g: 1\n  # h\n\ni: 2\n") == "# a\n# d\nb: c\n# f\ne:\n  g: 1\n  # h\ni: 2\n"
+        assert converted(.Nested, .Yaml, doc) ==
+            "# top\n# a\na: [\"1\", {b: c}, \"\"]\n# below a\n\n# e\nd: f\ng: h\n# end\n"
+    }
+}

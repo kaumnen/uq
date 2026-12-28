@@ -53,7 +53,11 @@ priv fn Printer.whole(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std
     let how: How = o.how()
     how.colors = p.colors
     if p.notes && how.format == Format.Json { how.format = .Jsonc }
-    if p.files || e.is_document(id) { e.check_file(id, how.format)? }
+    if p.files || e.is_document(id) {
+        e.check_file(id, how.format)?
+        // text alone is no NestedText file
+        if how.format == Format.Nested { how.unwrap = false }
+    }
     e.write(id, how, mut p.out)?
     end(mut p, from, o)?
 }

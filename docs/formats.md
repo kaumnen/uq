@@ -13,6 +13,7 @@ uq picks the format by the name of the first file and prints the same one. `-p` 
 | [XML](#xml) | `xml`, `x` | `.xml` | ✓ | ✓ | ✓ | |
 | [properties](#properties) | `props`, `p` | `.properties` | ✓ | ✓ | ✓ | |
 | [INI](#ini) | `ini` | `.ini` | ✓ | ✓ | ✓ | ✓ |
+| [NestedText](#nestedtext) | `nestedtext`, `nt` | `.nt` | ✓ | ✓ | ✓ | ✓ |
 | [Lua](#lua) | `lua`, `l` | `.lua` | ✓ | ✓ | ✓ | |
 | [CSV and TSV](#csv-and-tsv) | `csv`, `c`, `tsv`, `t` | `.csv`, `.tsv` | ✓ | ✓ | | |
 | [base64 and URI](#base64-and-uri) | `base64`, `base64url`, `uri` | | ✓ | ✓ | | |
@@ -21,7 +22,7 @@ uq picks the format by the name of the first file and prints the same one. `-p` 
 - **comments**: they are still there when uq writes the same format.
 - **exact edits**: `-i` changes only what it has to, see [Editing a file](#editing-a-file). In the other formats it writes the whole file again.
 
-Null is an empty value in CSV, XML, INI, properties and shell. TOML leaves the key out.
+Null is an empty value in CSV, XML, INI, NestedText, properties and shell. TOML leaves the key out.
 
 Most examples use this file:
 
@@ -97,7 +98,7 @@ These print the whole file again:
 - expressions that turn a document into something else, like `.image` or `to_entries`
 - more than one file, except with `eval-all`
 
-JSON, TOML, HCL and INI files work the same way. Lines that change in HCL get the layout of `terraform fmt`. Files in other formats are always printed as a whole.
+JSON, TOML, HCL, INI and NestedText files work the same way. Lines that change in HCL get the layout of `terraform fmt`. Files in other formats are always printed as a whole.
 
 ## KYAML
 
@@ -541,6 +542,91 @@ A comment starts with `;` or `#`, and new ones get the sign that the file has. O
 Values that take others with `%(name)s` are printed with the result. With `-i` they stay as they are in the file, except those that the expression changes. A key that is only `-` becomes `#1`, `#2` and so on.
 
 `--ini-preserve-quotes` keeps the quotes around values, `--ini-key-value-delimiters` sets the characters that can be between a key and its value, by default `=:`.
+
+## NestedText
+
+All values are strings and nothing needs quotes. Text with more than one line has `> ` in front of each of them.
+
+```nestedtext contacts.nt
+# who to call
+president:
+    name: Katheryn McDaniel
+    address:
+        > 138 Almond Street
+        > Topeka, Kansas 20697
+    phones:
+        # only for emergencies
+        - 1-210-555-5297
+        - 1-210-555-8470
+    rooms:
+        [12, 14]
+```
+
+```sh
+uq -o yaml contacts.nt
+```
+
+```yaml
+# who to call
+president:
+  name: Katheryn McDaniel
+  address: |-
+    138 Almond Street
+    Topeka, Kansas 20697
+  phones:
+    # only for emergencies
+    - 1-210-555-5297
+    - 1-210-555-8470
+  rooms: ["12", "14"]
+```
+
+```sh
+uq -i '.president.address += "\nUSA" | .president.rooms += 15 | .president.email = "k@example.com"' contacts.nt
+cat contacts.nt
+```
+
+```nestedtext
+# who to call
+president:
+    name: Katheryn McDaniel
+    address:
+        > 138 Almond Street
+        > Topeka, Kansas 20697
+        > USA
+    phones:
+        # only for emergencies
+        - 1-210-555-5297
+        - 1-210-555-8470
+    rooms:
+        [12, 14, 15]
+    email: k@example.com
+```
+
+`to_number` and `from_yaml` make numbers and other types of the text.
+
+```sh
+uq -o json -I 0 '.president.rooms | .[] |= to_number' contacts.nt
+```
+
+```json
+[12,14,15]
+```
+
+From other formats, values keep the text they have there. Comments get a line of their own, and lists and maps start on the next line.
+
+```sh
+uq -o nestedtext app.yaml
+```
+
+```nestedtext
+name: shop
+db:
+  # only for tests
+  host: localhost
+  ports:
+    - 5432
+    - 5433
+```
 
 ## Properties
 

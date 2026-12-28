@@ -1,7 +1,7 @@
 namespace uq.keep
 
 priv fn merged(file: str, old: str, new: str) -> str {
-    std.text.from_utf8_lossy(merge_rows(file, old, new, true).view_of())
+    std.text.from_utf8_lossy(merge_rows(file, old, new, How {}).view_of())
 }
 
 test "lines that didn't change stay" {
@@ -27,4 +27,16 @@ test "a new column for = is only for lines that had the old one" {
     let new: str = "a   = 1\nb   = 2\nccc = 3\n"
     assert merged(old, old, new) == new
     assert merged("a=1\nb = 2\n", old, new) == "a=1\nb   = 2\nccc = 3\n"
+}
+
+priv fn edit(file: str, old: str, new: str) -> str {
+    std.text.from_utf8_lossy(merge_rows(file, old, new, How { text: true }).view_of())
+}
+
+test "spaces are text in nestedtext" {
+    assert edit("a :  b\nc:\n    > d\n", "a:  b\nc:\n  > d\n", "a:  b\nc:\n  > d\n  > e\n") == "a :  b\nc:\n    > d\n    > e\n"
+    assert edit("a : b\n", "a: b\n", "a: c\n") == "a : c\n"
+    assert edit("a:\n   b: 1\n", "a:\n  b: 1\n", "a:\n  b:\n    c: 1\n  d: 2\n") == "a:\n   b:\n      c: 1\n   d: 2\n"
+    // comments say nothing about the indentation
+    assert edit("a:\n    b:\n# x\n    c: 1\n", "a:\n  b:\n  # x\n  c: 1\n", "a:\n  b: 2\n  # x\n  c: 1\n") == "a:\n    b: 2\n# x\n    c: 1\n"
 }

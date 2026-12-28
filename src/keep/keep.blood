@@ -94,7 +94,6 @@ pub fn Keep.new(on: bool) -> Keep { Keep { on: on, text: std.bytes.Bytes.new(), 
 
 /// When all lines end with `\r\n` they get `\n`, until `put_cr`.
 pub fn Keep.take_cr(mut k: Keep, mut data: Vec<u8>) {
-    if !k.on { return }
     let s: [u8] = data.view_of()
     let at: u64 = std.bytes.find_byte(s, 0, s.len, '\n')
     if at == s.len { return }

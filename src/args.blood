@@ -152,6 +152,7 @@ priv fn known_format(v: str) -> Option<Format> {
         "kyaml" | "ky" => .Some(.Kyaml)
         "lua" | "l" => .Some(.Lua)
         "hcl" | "h" | "tf" | "tfvars" => .Some(.Hcl)
+        "nestedtext" | "nt" => .Some(.Nested)
         _ => .None
     }
 }
@@ -356,7 +357,7 @@ priv fn check_formats(mut r: Raw) fails { Bad } {
     r.o.input = format_of(r.input)?
     if r.o.input == Format.Kyaml { r.o.input = .Yaml }
     if r.o.input == Format.Shell { fail Bad { msg: "uq can't read shell variables, only write them" } }
-    r.o.unwrap = r.unwrap ?? (r.o.output == Format.Yaml || r.o.output == Format.Props)
+    r.o.unwrap = r.unwrap ?? (r.o.output == Format.Yaml || r.o.output == Format.Props || r.o.output == Format.Nested)
 }
 
 /// lower case, without the dot

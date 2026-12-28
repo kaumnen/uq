@@ -1,0 +1,292 @@
+/// `Tree` to NestedText.
+namespace uq.nested
+
+@derive(Copy)
+pub struct Look {
+    /// spaces for each level
+    pub indent: u32 = 2
+    /// it was NestedText before: lists and maps that were in one line stay like that where possible, and text that had lines of
+    /// its own keeps them
+    pub same: bool = false
+}
+
+/// Prints one node with its comments. `lead` is what a YAML document has before it.
+pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, lead: [u8], look: Look, mut out: std.bytes.Bytes) fails { uq.Bad } {
+    let w: Writer = Writer { step: std.num.max(look.indent, 1).to_u64(), same: look.same }
+    let from: u64 = out.len()
+    put_lead(lead, mut out)
+    let n: uq.yaml.Node = t.nodes[id]
+    let x: uq.yaml.Extra = t.extra(id)
+    let top: u64 = out.len()
+    for note in [x.head, x.line] { put_notes(t.bytes(src, note), 0, false, mut out) }
+    let start: u64 = out.len()
+    let null: bool = n.kind is .Scalar && shown(t, src, n).len == 0 && is_null(t, src, n)
+    // else they would belong to the first key
+    if start > top && !null { out.push_byte('\n') }
+    if n.kind is .Scalar { if !null { put_text(shown(t, src, n), 0, mut out) } }
+    else if n.child == 0 || w.fits(t, src, id) { put_inline(t, src, id, mut out); out.push_byte('\n') }
+    else { w.children(t, src, id, 0, mut out)? }
+    if x.foot.len > 0 {
+        if out.len() > from { out.push_byte('\n') }
+        put_notes(t.bytes(src, x.foot), 0, false, mut out)
+    }
+    if !out.view_range(from, out.len()).is_valid_utf8() { fail uq.Bad { msg: "NestedText has to be UTF-8" } }
+}
+
+priv fn is_null(t: uq.yaml.Tree, src: [u8], n: uq.yaml.Node) -> bool {
+    n.tag == uq.yaml.TAG_NULL || n.tag == uq.yaml.TAG_AUTO && uq.yaml.resolve(t.bytes(src, n.text)) == uq.yaml.TAG_NULL
+}
+
+/// Null has no text.
+priv fn shown(t: uq.yaml.Tree, src: [u8], n: uq.yaml.Node) -> [u8] from { t, src } {
+    if is_null(t, src, n) { t.bytes(src, uq.yaml.Text {}) } else { t.bytes(src, n.text) }
+}
+
+// Comments.
+
+priv fn put_spaces(n: u64, mut out: std.bytes.Bytes) { for _ in 0..n { out.push_byte(' ') } }
+
+/// Comments, a line for each. Without `tight` empty lines between them stay.
+priv fn put_notes(b: [u8], depth: u64, tight: bool, mut out: std.bytes.Bytes) {
+    let end: u64 = b.len
+    while end > 0 && (b[end - 1] == '\n' || b[end - 1] == '\r') { end -= 1 }
+    let at: u64 = 0
+    while at < end {
+        let stop: u64 = std.bytes.find_byte2(b, at, end, '\n', '\r')
+        let line: [u8] = uq.trim(b[at..stop])
+        at = if stop + 1 < end && b[stop] == '\r' && b[stop + 1] == '\n' { stop + 2 } else { stop + 1 }
+        if line.len == 0 { if !tight { out.push_byte('\n') }; continue }
+        put_spaces(depth, mut out)
+        if line[0] != '#' { out.push_str("# ") }
+        out.push_bytes(line)
+        out.push_byte('\n')
+    }
+}
+
+/// The comments above a YAML document, without directives and `---`.
+priv fn put_lead(b: [u8], mut out: std.bytes.Bytes) {
+    let from: u64 = out.len()
+    let at: u64 = 0
+    while at < b.len {
+        let end: u64 = std.bytes.find_byte(b, at, b.len, '\n')
+        let line: [u8] = uq.trim(b[at..end])
+        at = end + 1
+        if line.len > 0 && line[0] == '#' { out.push_bytes(line); out.push_byte('\n') }
+        else if line.len == 0 && out.len() > from { out.push_byte('\n') }
+    }
+}
+
+priv fn has_gap(b: [u8]) -> bool { std.bytes.find(b, 0, b.len, "\n\n") < b.len }
+
+// Keys, items and their values.
+
+@derive(Copy)
+priv struct Writer {
+    priv step: u64
+    priv same: bool
+}
+
+/// The lines of a list or map that is not empty.
+priv fn Writer.children(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, depth: u64, mut out: std.bytes.Bytes) fails { uq.Bad } {
+    let map: bool = t.nodes[id].kind is .Map
+    if map { check_keys(t, src, id)? }
+    let k: u32 = t.nodes[id].child
+    // there is an empty line above, or it is the first one
+    let gap: bool = true
+    while k != 0 {
+        let v: u32 = if map { t.nodes[k].next } else { k }
+        let next: u32 = t.nodes[v].next
+        let x: uq.yaml.Extra = if map { t.extra(k) } else { uq.yaml.Extra {} }
+        let y: uq.yaml.Extra = t.extra(v)
+        // nothing can be behind a text, so that goes above it too
+        let above: [uq.yaml.Text; 4] = [x.head, y.head, x.line, y.line]
+        for note in above { if !gap && has_gap(t.bytes(src, note)) { out.push_byte('\n'); gap = true } }
+        for note in above { put_notes(t.bytes(src, note), depth, false, mut out) }
+        let block: bool = false
+        put_spaces(depth, mut out)
+        if !map { out.push_byte('-') } else {
+            if !(t.nodes[k].kind is .Scalar) { fail uq.Bad { msg: "keys in NestedText can only be text" } }
+            let key: [u8] = t.bytes(src, t.nodes[k].text)
+            block = is_odd_key(key) || w.same && t.nodes[k].style & uq.yaml.LITERAL != 0
+            if block { put_lines(key, ':', depth, mut out) } else { out.push_bytes(key); out.push_byte(':') }
+        }
+        w.value(t, src, v, block, depth, mut out)?
+        let from: u64 = out.len()
+        // an empty line ends what belongs to this one
+        for note in [y.foot, x.foot] { put_notes(t.bytes(src, note), depth, next != 0 || depth == 0, mut out) }
+        gap = next != 0 && out.len() > from
+        if gap { out.push_byte('\n') }
+        k = next
+    }
+}
+
+/// What comes behind `key:` or `-`. With `block` text goes to the next lines, and text from there goes back.
+priv fn Writer.value(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, block: bool, depth: u64, mut out: std.bytes.Bytes) fails { uq.Bad } {
+    let n: uq.yaml.Node = t.nodes[id]
+    let open: [u8] = t.bytes(src, t.margin(id).open)
+    let inner: u64 = depth + w.step
+    if n.kind is .Scalar {
+        let b: [u8] = shown(t, src, n)
+        let own: bool = w.same && n.style & uq.yaml.LITERAL != 0
+        if !block && !own && open.len == 0 && std.bytes.find_byte2(b, 0, b.len, '\n', '\r') == b.len {
+            if b.len > 0 { out.push_byte(' '); out.push_bytes(b) }
+            out.push_byte('\n')
+            return
+        }
+        out.push_byte('\n')
+        put_notes(open, inner, false, mut out)
+        return put_text(b, inner, mut out)
+    }
+    out.push_byte('\n')
+    put_notes(open, inner, false, mut out)
+    if n.child == 0 || w.fits(t, src, id) {
+        put_spaces(inner, mut out)
+        put_inline(t, src, id, mut out)
+        out.push_byte('\n')
+        return
+    }
+    w.children(t, src, id, inner, mut out)?
+}
+
+/// Text with `> ` before each line.
+priv fn put_text(b: [u8], depth: u64, mut out: std.bytes.Bytes) {
+    put_spaces(depth, mut out)
+    put_lines(b, '>', depth, mut out)
+    out.push_byte('\n')
+}
+
+/// The first line is indented already.
+priv fn put_lines(b: [u8], sign: u8, depth: u64, mut out: std.bytes.Bytes) {
+    let at: u64 = 0
+    loop {
+        let stop: u64 = std.bytes.find_byte2(b, at, b.len, '\n', '\r')
+        out.push_byte(sign)
+        if stop > at { out.push_byte(' '); out.push_bytes(b[at..stop]) }
+        if stop == b.len { return }
+        out.push_byte('\n')
+        put_spaces(depth, mut out)
+        at = if stop + 1 < b.len && b[stop] == '\r' && b[stop + 1] == '\n' { stop + 2 } else { stop + 1 }
+    }
+}
+
+/// Can `key:` not be read as this key?
+priv fn is_odd_key(b: [u8]) -> bool {
+    if b.len == 0 || b[0] <= ' ' || b[b.len - 1] <= ' ' || uq.trim(b).len < b.len { return true }
+    if b[0] == '#' || b[0] == '[' || b[0] == '{' || b.len > 1 && b[1] == ' ' && (b[0] == '-' || b[0] == '>') { return true }
+    std.bytes.find(b, 0, b.len, ": ") < b.len || std.bytes.find_byte2(b, 0, b.len, '\n', '\r') < b.len
+}
+
+/// A reader would not take the same key twice.
+priv fn check_keys(t: uq.yaml.Tree, src: [u8], id: u32) fails { uq.Bad } {
+    let first: u32 = t.nodes[id].child
+    let known: Map<u64, u32> = Map.new()
+    let count: u32 = 0
+    let k: u32 = first
+    while k != 0 && count <= FEW { count += 1; k = t.nodes[t.nodes[k].next].next }
+    k = first
+    while k != 0 {
+        let key: [u8] = t.bytes(src, t.nodes[k].text)
+        let same: u32 = first
+        if count > FEW {
+            let hash: u64 = std.hash.xxh64(key, 0)
+            same = known.lookup(hash) ?? k
+            if same == k { known.insert(hash, k) }
+        }
+        while same != k && !t.bytes(src, t.nodes[same].text).eq(key) { same = if count > FEW { k } else { t.nodes[t.nodes[same].next].next } }
+        if same != k { fail uq.Bad { msg: "NestedText can't have the key ${uq.shorten(key)} twice" } }
+        k = t.nodes[t.nodes[k].next].next
+    }
+}
+
+// Lists and maps in one line.
+
+/// Can all of it be in one line?
+priv fn Writer.fits(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32) -> bool {
+    if !w.same || t.nodes[id].style & uq.yaml.FLOW == 0 { return false }
+    let map: bool = t.nodes[id].kind is .Map
+    let k: u32 = t.nodes[id].child
+    while k != 0 {
+        let n: uq.yaml.Node = t.nodes[k]
+        let x: uq.yaml.Extra = t.extra(k)
+        if x.head.len + x.line.len + x.foot.len + t.margin(k).open.len > 0 { return false }
+        if n.kind is .Scalar {
+            let b: [u8] = if n.key == uq.yaml.IS_KEY { t.bytes(src, n.text) } else { shown(t, src, n) }
+            if plain_end(b, 0, b.len, map) < b.len || uq.trim(b).len < b.len { return false }
+            if std.bytes.find_byte2(b, 0, b.len, '\n', '\r') < b.len { return false }
+        } else if n.child != 0 && !w.fits(t, src, k) { return false }
+        k = n.next
+    }
+    // the other way of printing it fails
+    !map || try { check_keys(t, src, id)?; true } catch { uq.Bad { .. } => false }
+}
+
+priv fn put_inline(t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) {
+    let n: uq.yaml.Node = t.nodes[id]
+    if n.kind is .Scalar { out.push_bytes(shown(t, src, n)); return }
+    let map: bool = n.kind is .Map
+    out.push_byte(if map { '{' } else { '[' })
+    let k: u32 = n.child
+    while k != 0 {
+        if map { out.push_bytes(t.bytes(src, t.nodes[k].text)); out.push_byte(':'); k = t.nodes[k].next }
+        let from: u64 = out.len()
+        if map { out.push_byte(' ') }
+        put_inline(t, src, k, mut out)
+        // `[ ]` has one empty text, `[]` has none
+        let empty: bool = out.len() == from + (if map { 1 } else { 0 })
+        if empty && map { out.truncate(from) }
+        if empty && !map && t.nodes[k].next == 0 && k == n.child { out.push_byte(' ') }
+        k = t.nodes[k].next
+        if k != 0 { out.push_str(", ") }
+    }
+    out.push_byte(if map { '}' } else { ']' })
+}
+
+/// Colors for printed NestedText.
+pub fn paint(b: [u8], mut out: std.bytes.Bytes) {
+    let at: u64 = 0
+    while at < b.len {
+        let l: Line = line_at(b, at)
+        out.push_bytes(b[at..l.from])
+        match l.kind {
+            .Note => put_color("\x1b[90m", b[l.from..l.to], mut out)
+            .Item | .Text => { out.push_bytes(b[l.from..l.text]); put_color("\x1b[32m", b[l.text..l.to], mut out) }
+            .Part => { out.push_bytes(b[l.from..l.text]); put_color("\x1b[36m", b[l.text..l.to], mut out) }
+            .Pair => {
+                put_color("\x1b[36m", b[l.from..l.key], mut out)
+                out.push_bytes(b[l.key..l.text])
+                put_color("\x1b[32m", b[l.text..l.to], mut out)
+            }
+            .Inline => paint_inline(b[l.from..l.to], mut out)
+            _ => out.push_bytes(b[l.from..l.to])
+        }
+        out.push_bytes(b[l.to..l.next])
+        at = l.next
+    }
+}
+
+priv fn put_color(color: str, b: [u8], mut out: std.bytes.Bytes) {
+    if b.len == 0 { return }
+    out.push_str(color)
+    out.push_bytes(b)
+    out.push_str("\x1b[0m")
+}
+
+priv fn paint_inline(b: [u8], mut out: std.bytes.Bytes) {
+    // for each bracket that is open whether it is a map
+    let maps: Vec<bool> = []
+    let i: u64 = 0
+    while i < b.len {
+        let map: bool = maps.len() > 0 && maps[maps.len() - 1]
+        let from: u64 = i
+        i = skip_blanks(b, i, b.len)
+        out.push_bytes(b[from..i])
+        let end: u64 = plain_end(b, i, b.len, map)
+        put_color(if map && end < b.len && b[end] == ':' { "\x1b[36m" } else { "\x1b[32m" }, b[i..end], mut out)
+        i = end
+        if i == b.len { return }
+        if b[i] == '[' || b[i] == '{' { maps.push(b[i] == '{') }
+        if (b[i] == ']' || b[i] == '}') && maps.len() > 0 { maps.truncate(maps.len() - 1) }
+        out.push_byte(b[i])
+        i += 1
+    }
+}

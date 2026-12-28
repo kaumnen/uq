@@ -58,6 +58,7 @@ jobs:
           python3 tests/keep_ini.py ./uq 30 "$SEED"
           python3 tests/keep_json.py ./uq 30 "$SEED"
           python3 tests/keep_toml.py ./uq 30 "$SEED"
+          python3 tests/nested.py ./uq 30 "$SEED"
           python3 tests/notes_lua.py ./uq 20 "$SEED"
           python3 tests/notes_toml.py ./uq 20 "$SEED"
       - name: compare on mutated yaml
@@ -105,6 +106,7 @@ jobs:
           python3 tests/keep_ini.py ./uq.exe 20 1
           python3 tests/keep_json.py ./uq.exe 20 1
           python3 tests/keep_toml.py ./uq.exe 20 1
+          python3 tests/nested.py ./uq.exe 20 1
           python3 tests/notes_lua.py ./uq.exe 10 1
           python3 tests/notes_toml.py ./uq.exe 10 1
           python3 tests/fuzz.py ./uq.exe 20 "$SEED"

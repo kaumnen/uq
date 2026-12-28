@@ -2,7 +2,7 @@
 
 - [Expressions](expressions.md): how to read, filter and change things
 - [Operators](operators.md): everything an expression can use
-- [Formats](formats.md): YAML, JSON, XML, TOML, HCL, INI, CSV and the others
+- [Formats](formats.md): YAML, JSON, XML, TOML, HCL, INI, NestedText, CSV and the others
 - [Recipes](recipes.md): ready to copy
 - [MCP](mcp.md): uq as a tool for AI agents
 
@@ -16,7 +16,7 @@ The ones you need most:
 
 | flag | |
 |---|---|
-| `-i` | write the result back to the file, in YAML, JSON, TOML, HCL and INI files [only what changed](formats.md#editing-a-file) |
+| `-i` | write the result back to the file, in YAML, JSON, TOML, HCL, INI and NestedText files [only what changed](formats.md#editing-a-file) |
 | `--reformat` | with `-i`, print the whole file again |
 | `-o json` | print another format |
 | `-p json` | read another format, only needed when the file name doesn't tell |

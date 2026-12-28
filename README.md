@@ -20,7 +20,7 @@
 > Blood is still unstable and uq evolves with it. Flags and output can change before 1.0, so use a fixed version in scripts and CI.
 
 - queries, edits, merges and converts files
-- `-i` changes only the lines it has to, spaces, empty lines and comments in the rest of a YAML, JSON, TOML, Terraform or INI file stay as they are
+- `-i` changes only the lines it has to, spaces, empty lines and comments in the rest of a YAML, JSON, TOML, Terraform, INI or NestedText file stay as they are
 - keeps comments, anchors and the order of keys
 - one 3 MB binary, nothing else to install
 
@@ -75,14 +75,14 @@ uq '.. | select(has("image")) | .image' k8s/*.yaml
 
 - [Expressions](https://uq.kaumnen.com/docs/expressions/): how to read, filter and change things
 - [Operators](https://uq.kaumnen.com/docs/operators/): everything an expression can use
-- [Formats](https://uq.kaumnen.com/docs/formats/): YAML, JSON with and without comments, XML, TOML, HCL, INI, CSV and the others
+- [Formats](https://uq.kaumnen.com/docs/formats/): YAML, JSON with and without comments, XML, TOML, HCL, INI, NestedText, CSV and the others
 - [Recipes](https://uq.kaumnen.com/docs/recipes/): ready to copy
 
 ## Formats
 
 | | read | write | keeps<br>comments | exact edits<br>with `-i` |
 |---|:-:|:-:|:-:|:-:|
-| YAML, JSON, JSONC, TOML, HCL, INI | ✓ | ✓ | ✓ | ✓ |
+| YAML, JSON, JSONC, TOML, HCL, INI, NestedText | ✓ | ✓ | ✓ | ✓ |
 | XML, KYAML, properties, Lua | ✓ | ✓ | ✓ | |
 | CSV, TSV, base64, URI | ✓ | ✓ | | |
 | shell variables | | ✓ | | |
@@ -107,7 +107,7 @@ Exact edits change only the lines they have to. In the other formats `-i` writes
 
 | | memory | size | keeps<br>comments | edits<br>in&nbsp;place | formats besides YAML and JSON |
 |---|---:|---:|:-:|:-:|---|
-| **uq** | **52&nbsp;MB** | **2.8&nbsp;MB** | ✓ | ✓ | TOML, XML, CSV, TSV, INI, Lua, properties, HCL |
+| **uq** | **52&nbsp;MB** | **2.8&nbsp;MB** | ✓ | ✓ | TOML, XML, CSV, TSV, INI, Lua, properties, HCL, NestedText |
 | [jaq](https://github.com/01mf02/jaq)&nbsp;3.2.0 | 148&nbsp;MB | 3.9&nbsp;MB | | ✓ | TOML, XML, CSV, TSV, CBOR |
 | [gojq](https://github.com/itchyny/gojq)&nbsp;0.12.21 | 897&nbsp;MB | 5.8&nbsp;MB | | | none |
 | [dasel](https://github.com/TomWright/dasel)&nbsp;3.12.1 | 1.1&nbsp;GB | 12&nbsp;MB | | | TOML, XML, CSV, INI, HCL |

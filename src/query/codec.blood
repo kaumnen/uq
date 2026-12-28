@@ -45,6 +45,13 @@ pub fn Eval.write(mut e: Eval, id: u32, how: How, mut out: std.bytes.Bytes)
         .Shell => return e.write_shell(id, how.unwrap, mut out)?
         .Lua => return e.write_lua(id, mut out)?
         .Hcl => return e.write_hcl(id, how.colors, mut out)?
+        .Nested => if !(e.kind(id) is .Scalar && how.unwrap) {
+            let from: u64 = out.len()
+            let look: nested.Look = nested.Look { indent: if how.indent == 0 { 2 } else { how.indent }, same: e.opts.input == Format.Nested }
+            nested.emit(e.t, e.src.view_of(), id, e.text(e.origin(id).lead), look, mut out)?
+            if how.colors { add_colors(mut out, from, how.format) }
+            return
+        }
         _ => {
             if e.guess(id)? != yaml.TAG_STR {
                 fail Bad { msg: "cannot encode ${e.tag_name(id)}, can only operate on strings" }
@@ -92,6 +99,7 @@ priv fn add_colors(mut out: std.bytes.Bytes, from: u64, format: Format, value: b
     match format {
         .Toml => toml.paint(plain, value, mut out)
         .Jsonc => json.paint(plain, mut out)
+        .Nested => nested.paint(plain, mut out)
         _ => color.paint(plain, mut out)
     }
 }
@@ -108,6 +116,7 @@ pub fn Eval.read(mut e: Eval, format: Format, x: yaml.Text, first: bool) -> Opti
         .Xml => return .Some(xml.read(e.src.view_of(), b, x.at, e.opts.xml, mut e.t)?)
         .Lua => return .Some(e.read_lua(b)?)
         .Hcl => return .Some(e.read_hcl(x, move b)?)
+        .Nested => return e.read_nested(b, x.at)?
         .Sh | .Shell => fail Bad { msg: "uq can't read shell variables, only write them" }
         _ => {}
     }
@@ -115,6 +124,13 @@ pub fn Eval.read(mut e: Eval, format: Format, x: yaml.Text, first: bool) -> Opti
     if format == Format.Uri { read_uri(b, mut out)? } else { read_base64(b, format == Format.Base64Url, mut out)? }
     let text: yaml.Text = e.t.keep(out.view_of())
     .Some(e.t.add(yaml.Node { tag: if e.text(text).eq("<<") { yaml.TAG_MERGE } else { yaml.TAG_STR }, text: text }))
+}
+
+pub fn Eval.read_nested(mut e: Eval, b: [u8], at: u32) -> Option<u32> fails { Bad } {
+    let own: bool = e.opts.output == Format.Nested
+    let root: Option<u32> = nested.read(b, at, own, mut e.t)?
+    if !own && root is .Some(id) { json.move_notes(mut e.t, e.src.view_of(), id) }
+    root
 }
 
 // The operators.

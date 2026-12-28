@@ -67,6 +67,7 @@ pub enum Format {
     Shell
     Lua
     Hcl
+    Nested
 }
 
 // `Exp.flags`. Not all operators have all of them.

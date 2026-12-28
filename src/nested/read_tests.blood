@@ -1,0 +1,35 @@
+namespace uq
+
+/// JSON in one line.
+priv fn one_line(doc: str) -> str needs { World, Posix, std.sys.Stdio } { converted(.Nested, .Json, doc).replace("\n", "").replace("  ", "") }
+
+test "reads nestedtext" {
+    provide { Sealed } {
+        assert one_line("a: 1\nb c : x: y\n- d: # no\n") == "bad"
+        assert one_line("a: 1\nb c : x: y\nd:\n") == "{\"a\": \"1\",\"b c\": \"x: y\",\"d\": \"\"}"
+        assert one_line("- a\n-\n  - b\n  -\n-\n  c: d\n") == "[\"a\",[\"b\",\"\"],{\"c\": \"d\"}]"
+        assert one_line("a:\n    > b\n    >\n    >  c \n") == "{\"a\": \"b\\n\\n c \"}"
+        assert one_line(": - a\n: b\n  > c\n:\n  []\n") == "{\"- a\\nb\": \"c\",\"\": []}"
+        assert one_line("[a]\r\n") == "[\"a\"]"
+        assert converted(.Nested, .Nested, "> a\r\n> b\r\n") == "> a\n> b\n"
+        assert one_line("a:\n\n  # b\n\n    # c\n  d: 1\n") == "{\"a\": {\"d\": \"1\"}}"
+    }
+}
+
+test "lists and maps in one line" {
+    provide { Sealed } {
+        assert one_line("[a, b c,, [], {d: e, : f}]") == "[\"a\",\"b c\",\"\",[],{\"d\": \"e\",\"\": \"f\"}]"
+        assert one_line("[ ]") == "[\"\"]"
+        assert one_line("[a, ]") == "[\"a\",\"\"]"
+        assert one_line("{:}") == "{\"\": \"\"}"
+        for doc in ["{ }", "{a}", "[a", "[a]b", "[a[]]", "{a: b: c}", "{a: 1, a: 2}", "[[]b]"] { assert one_line(doc) == "bad" }
+    }
+}
+
+test "broken nestedtext" {
+    provide { Sealed } {
+        for doc in [" a: 1", "a: 1\n  b: 2", "a:\n    b: 1\n  c: 2", "a: 1\n- b", "a:\n\tb: 1", "a: 1\nb: 2\na: 3", ": a", "a", "> a\nb: c"] {
+            assert one_line(doc) == "bad"
+        }
+    }
+}
