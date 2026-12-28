@@ -27,6 +27,22 @@ test "names with the same hash" {
     assert yaml_of("<r><ab/><bC/><ab/></r>") == "r:\n  ab:\n    -\n    -\n  bC:\n"
 }
 
+test "many names in one element" {
+    let xml: std.bytes.Bytes = std.bytes.Bytes.new()
+    let want: std.bytes.Bytes = std.bytes.Bytes.new()
+    xml.push_str("<r>")
+    want.push_str("r:\n")
+    for i in 0..40u32 {
+        xml.push_str("<k${i}/>")
+        want.push_str("  k${i}:\n")
+        if i == 3 || i == 35 { want.push_str("    -\n    -\n") }
+    }
+    // the last two have the same hash
+    xml.push_str("<ab/><bC/><k35/><bC/><k3/></r>")
+    want.push_str("  ab:\n  bC:\n    -\n    -\n")
+    assert yaml_of(xml.view_of()) == want.into_str_lossy()
+}
+
 test "comments of xml in yaml" {
     assert yaml_of("<!-- 1 --><a><!-- 2 --><b><!-- 3 -->x<!-- 4 --></b><!-- 5 --></a><!-- 6 -->")
         == "# 1\na:\n  # 2\n  # 3\n  b: x # 4\n  # 5\n# 6\n"

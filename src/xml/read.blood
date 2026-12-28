@@ -21,6 +21,9 @@ pub struct Prefs {
 /// Elements in elements, the same as for yaml.
 priv const MAX_DEPTH: u64 = 10000
 
+/// So many names in an element are compared one by one, more are in `Reader.wide`.
+priv const FEW: u32 = 32
+
 /// An element, attribute, directive or processing instruction. The first one is the document.
 @derive(Copy)
 priv struct Elem {
@@ -99,6 +102,8 @@ priv struct Reader {
     priv keys: Keys
     priv elems: Vec<Elem> = [Elem {}]
     priv groups: Vec<Group> = [Group {}]
+    /// the first group with a hash in an element with many
+    priv wide: Map<u64, u32>
     priv more: Vec<More> = [More {}]
     priv notes: Vec<Notes> = [Notes {}]
     /// empty after more end tags than start tags
@@ -117,7 +122,7 @@ pub fn read(src: [u8], input: [u8], base: u32, p: Prefs, mut t: uq.yaml.Tree) ->
         directive: t.keep(p.directive), proc: t.keep(p.proc)
     }
     let r: Reader = Reader {
-        scan: Scanner.new(base, p.strict), keys, spaces: Spaces.new(), visible: uq.CharSet.unpack(""),
+        scan: Scanner.new(base, p.strict), keys, spaces: Spaces.new(), visible: uq.CharSet.unpack(""), wide: Map.new()
     }
     // the same as `Tree.expect`
     r.elems.reserve(std.num.min(input.len / 16, 1 << 24))
@@ -247,7 +252,16 @@ priv fn Reader.add_child(mut r: Reader, src: [u8], elem: u32, label: Label, chil
     let hash: u32 = label.hash(src, t)
     // most often it is one more of the last
     let k: u32 = if last != 0 && label.is(src, t, r.groups[last].name) { last } else { r.elems[elem].group }
-    while k != 0 && (r.groups[k].hash != hash || !label.is(src, t, r.groups[k].name)) { k = r.groups[k].next }
+    let n: u32 = 0
+    while k != 0 && n < FEW && (r.groups[k].hash != hash || !label.is(src, t, r.groups[k].name)) { k = r.groups[k].next; n += 1 }
+    let place: u64 = elem.to_u64() << 32 | hash.to_u64()
+    let known: bool = false
+    if n == FEW {
+        k = r.wide.lookup(place) ?? 0
+        known = k != 0
+        // others can have the same hash
+        while k != 0 && (r.groups[k].hash != hash || !label.is(src, t, r.groups[k].name)) { k = r.groups[k].next }
+    }
     if k != 0 {
         r.elems[r.groups[k].last].next = child
         r.groups[k].last = child
@@ -255,6 +269,7 @@ priv fn Reader.add_child(mut r: Reader, src: [u8], elem: u32, label: Label, chil
     }
     let new: u32 = r.groups.len().to_u32()
     r.groups.push(Group { name: label.text(src, mut t), hash, first: child, last: child })
+    if n == FEW && !known { r.wide.insert(place, new) }
     if last == 0 { r.elems[elem].group = new } else { r.groups[last].next = new }
     r.elems[elem].last_group = new
 }
