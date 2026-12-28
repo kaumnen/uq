@@ -297,14 +297,16 @@ pub fn Eval.read_props(mut e: Eval, b: [u8], brackets: bool) -> Option<u32> need
     for i in 0..p.list.len() { e.check_refs(p, p.list[i], mut work)? }
     let root: u32 = e.t.add(yaml.Node { kind: .Map, tag: yaml.TAG_MAP })
     let mark: u64 = e.pool.len()
+    let x: Spots = Spots { keys: yaml.Index.new(), items: Map.new() }
+    for i in 0..p.list.len() { if is_odd(e.text(p.list[i].key)) { x.on = false; break } }
     for i in 0..p.list.len() {
-        e.assign_prop(root, p.list[i], brackets)?
+        e.assign_prop(mut x, root, p.list[i], brackets)?
         e.pool.truncate(mark)
     }
     .Some(root)
 }
 
-priv fn Eval.assign_prop(mut e: Eval, root: u32, x: Prop, brackets: bool) fails { Bad, Unsupported } {
+priv fn Eval.assign_prop(mut e: Eval, mut spots: Spots, root: u32, x: Prop, brackets: bool) fails { Bad, Unsupported } {
     let steps: Vec<Step> = e.prop_steps(x.key, brackets)
     if x.has_note {
         let last: Step = steps[steps.len() - 1]
@@ -318,14 +320,14 @@ priv fn Eval.assign_prop(mut e: Eval, root: u32, x: Prop, brackets: bool) fails 
             e.t.set_extra(key, yaml.Extra { head: head })
         }
         // without a place for its comment the property is dropped
-        try { e.assign_at(root, steps, key, WITH_KEYS | NO_VALUES)? } catch {
+        try { e.assign_at(mut spots, root, steps, key, WITH_KEYS | NO_VALUES)? } catch {
             Bad { .. } => return
             _ => ?
         }
     }
     let tag: u16 = if e.text(x.value).eq("<<") { yaml.TAG_MERGE } else { yaml.TAG_STR }
     let value: u32 = e.t.add(yaml.Node { tag: tag, text: x.value })
-    e.assign_at(root, steps, value, 0)?
+    e.assign_at(mut spots, root, steps, value, 0)?
 }
 
 /// Parts between dots, numbers are indexes.
@@ -369,7 +371,16 @@ priv fn prop_index(b: [u8]) -> Option<i64> {
 }
 
 /// Puts a copy of `value` at `steps`, `flags` are for the last one.
-priv fn Eval.assign_at(mut e: Eval, root: u32, steps: Vec<Step>, value: u32, flags: u32) fails { Bad, Unsupported } {
+priv fn Eval.assign_at(mut e: Eval, mut x: Spots, root: u32, steps: Vec<Step>, value: u32, flags: u32) fails { Bad, Unsupported } {
+    if x.on {
+        let at: u32 = root
+        for i in 0..steps.len() {
+            at = e.prop_place(mut x, at, steps[i], if i + 1 == steps.len() { flags } else { 0 })?
+            if at == 0 { return }
+        }
+        e.update(at, value, 0)?
+        return
+    }
     let to: Ctx = e.one(Ctx {}, root)
     for i in 0..steps.len() {
         let from: u64 = e.pool.len()
@@ -378,4 +389,66 @@ priv fn Eval.assign_at(mut e: Eval, root: u32, steps: Vec<Step>, value: u32, fla
         to = e.since(to, from)
     }
     for k in 0..to.len { let id: u32 = e.pool[to.at + k]; e.update(id, value, 0)? }
+}
+
+/// `Spots.items` has the length of a list under this index.
+priv const COUNT: u64 = 0xffff_ffff
+
+/// Where all keys and items are, so nothing has to be searched from its start.
+priv struct Spots {
+    priv keys: yaml.Index
+    /// by list and index
+    priv items: Map<u64, u32>
+    priv on: bool = true
+}
+
+/// Can a part of `key` stand for something else than itself?
+priv fn is_odd(key: [u8]) -> bool { is_glob(key) || contains(key, "<<") || contains(key, "[]") }
+
+/// The same as `traverse` for a tree that is made only here, 0 when there is no such place.
+priv fn Eval.prop_place(mut e: Eval, mut x: Spots, at: u32, s: Step, flags: u32) -> u32 fails { Bad, Unsupported } {
+    if e.is_null(at) {
+        // it was added on the way here, now it is known what it has to be
+        e.t.nodes[at].kind = if s.is_int { .Seq } else { .Map }
+        e.t.nodes[at].tag = 0
+    }
+    if e.kind(at) is .Seq {
+        if s.is_int { return e.prop_item(mut x, at, s.num)? }
+        if parse_int(e.text(s.text)) is .Some(n) { return e.prop_item(mut x, at, n)? }
+        let name: str = std.text.from_utf8_lossy(e.text(s.text))
+        fail Bad { msg: "cannot index array with '$name'" }
+    }
+    if !(e.kind(at) is .Map) { return 0 }
+    let want: yaml.Text = if s.is_int { e.int_text(s.num) } else { s.text }
+    let f: yaml.Found = x.keys.find(e.t, e.src.view_of(), at, want)
+    let value: u32 = if f.key != 0 { e.next(f.key) } else {
+        if f.last == 0 { e.set_look(at, 0) }
+        let null: yaml.Text = e.null
+        let new: u32 = e.t.add(yaml.Node { text: null, tag: yaml.TAG_NULL })
+        x.keys.add(mut e.t, e.src.view_of(), at, f.last, want, new)
+        new
+    }
+    if flags & WITH_KEYS != 0 { e.t.nodes[value].key } else { value }
+}
+
+/// Item `index` of a list, it gets nulls up to there.
+priv fn Eval.prop_item(mut e: Eval, mut x: Spots, list: u32, index: i64) -> u32 fails { Bad, Unsupported } {
+    let by: u64 = list.to_u64() << 32
+    let count: u32 = x.items.lookup(by | COUNT) ?? 0
+    if index >= count.to_i64() {
+        if index > 50_000_000 { fail Unsupported { what: "an index this big" } }
+        if count == 0 { e.t.nodes[list].style = 0 }
+        let w: Tail = Tail { parent: list, last: if count == 0 { 0 } else { x.items.lookup(by | (count - 1).to_u64()) ?? 0 }, count: count }
+        let null: yaml.Text = e.null
+        while index >= w.count.to_i64() {
+            let id: u32 = e.t.add(yaml.Node { text: null, tag: yaml.TAG_NULL })
+            x.items.insert(by | w.count.to_u64(), id)
+            e.link_item(mut w, id)
+        }
+        count = w.count
+        x.items.insert(by | COUNT, count)
+    }
+    let n: i64 = if index < 0 { index + count.to_i64() } else { index }
+    if n < 0 { fail Bad { msg: "index [$index] out of range, array size is $count" } }
+    x.items.lookup(by | n.to_u64()) ?? 0
 }

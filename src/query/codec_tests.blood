@@ -94,6 +94,21 @@ test "properties" {
     }
 }
 
+test "properties with many keys" {
+    provide { Sealed } {
+        let props: str = ""
+        let want: str = "m:\n"
+        for i in 0..40 {
+            props.push("m.k$i = $i\n")
+            want.push(if i == 3 { "  k3: again\n" } else { "  k$i: \"$i\"\n" })
+        }
+        // items in any order, a value that became a map and one that was a map
+        props.push("m.k3 = again\nl.2 = c\nl.0 = a\nl.-1 = d\nx = 1\nx.y = 2\nz.y = 1\nz = 2\n")
+        want.push("l:\n  - a\n  - null\n  - d\nx: \"1\"\nz: \"2\"\n")
+        assert converted(.Props, .Yaml, props) == want
+    }
+}
+
 test "properties with flags" {
     provide { Sealed } {
         let o: Opts = Opts { output: .Props, props_between: ": ", props_brackets: true }
