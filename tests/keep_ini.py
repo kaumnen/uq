@@ -353,7 +353,8 @@ def in_ini(root):
                 if not isinstance(y, list):
                     section[x] = text(y)
         elif not isinstance(v, list):
-            data[""][k] = text(v)
+            # a section can end with a blank, a key can't
+            data[""][k.strip(SPACE)] = text(v)
     return {k: list(v.items()) for k, v in data.items()}
 
 
