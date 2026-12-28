@@ -112,16 +112,25 @@ priv fn map_values(mut e: Eval, c: Ctx, x: Exp) needs { World } fails { Bad, Uns
         let gone: Vec<u32> = []
         while k > 0 {
             k -= 1
-            if new[k] != 0 { e.update(e.pool[from + k], new[k], 0)? } else { gone.push(e.pool[from + k]) }
+            let child: u32 = e.pool[from + k]
+            if new[k] == 0 { gone.push(child); continue }
+            // a new value can have the list in it, without what is gone by now
+            if new[k] != child && !(e.kind(new[k]) is .Scalar) { e.delete_children(id, std.mem.take(mut gone))? }
+            e.update(child, new[k], 0)?
         }
-        gone.reverse()
-        if e.kind(id) is .Map { e.delete_values(id, gone)? }
-        if e.kind(id) is .Seq && !e.delete_many(id, gone)? {
-            gone.reverse()
-            for i in 0..gone.len() { if e.step(gone[i]) is .Some(s) { e.delete_item(id, s)? } }
-        }
+        e.delete_children(id, move gone)?
         e.pool.truncate(from)
     }
+}
+
+/// Takes children out of `id`, `gone` has the last one first.
+priv fn Eval.delete_children(mut e: Eval, id: u32, move gone: Vec<u32>) fails { Unsupported } {
+    if gone.len() == 0 { return }
+    gone.reverse()
+    if e.kind(id) is .Map { return e.delete_values(id, gone)? }
+    if !(e.kind(id) is .Seq) || e.delete_many(id, gone)? { return }
+    gone.reverse()
+    for i in 0..gone.len() { if e.step(gone[i]) is .Some(s) { e.delete_item(id, s)? } }
 }
 
 /// Takes out the pairs of `values`.

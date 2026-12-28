@@ -84,6 +84,12 @@ test "wide maps and long lists" {
     }
 }
 
+test "map_values with the list itself" {
+    provide { Sealed } {
+        assert answer("map_values(select(.[]) | parent)", "[[1], 3]\n") == answer("del(.[1]) | .[0] = .", "[[1], 3]\n")
+    }
+}
+
 test "a list joined with itself counts once" {
     provide { Sealed } {
         assert answer("[(.a = 1), (.b = 2)] | length", "{}\n") == "1\n"
