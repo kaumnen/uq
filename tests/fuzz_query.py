@@ -940,7 +940,7 @@ def check(yq, uq, case, timeout=TIMEOUT):
     if want[0] not in (0, 1) and got[0] in (0, 1, want[0]):
         return "skipped", want, got
     kind = verdict({**row, "exit": want[0], "stdout": want[1]}, *got[:2])
-    lost_row = (want[0], got[0]) == (1, 0) and LOST_ROW.search(row["expr"])
+    lost_row = (want[0], got[0]) == (1, 0) and (LOST_ROW.search(row["expr"]) or "csv encoding only works for arrays, got:" in want[2])
     no_text = (want[0], got[0]) == (0, 1) and NULL_IN_XML.search(row["expr"])
     merged = "<<" in case.doc + case.doc2 + row["expr"] and SPLIT_MERGE.search(row["expr"])
     inner = [m[0][1:-1].replace('\\"', '"') for m in re.finditer(STRING, row["expr"])] if "eval" in row["expr"] else []

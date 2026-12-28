@@ -134,16 +134,3 @@ priv fn Eval.sketch(e: Eval, id: u32, level: u64, depth: u64, limit: u64, mut ou
 }
 
 priv fn indent(mut out: std.bytes.Bytes, level: u64) { for _ in 0..level { out.push_str("  ") } }
-
-/// A name, in quotes when an expression needs them, and not more than 100 bytes of it.
-priv fn shorten(b: [u8]) -> str {
-    let plain: bool = b.len > 0
-    for c in b { if !re_is_alnum(c.to_u32()) && c != '_' && c != '-' && c != '!' { plain = false } }
-    if plain && b.len <= 100 { return std.text.from_utf8_lossy(b) }
-    let end: u64 = std.num.min(b.len, 100)
-    while end > 0 && end < b.len && b[end] & 0xc0 == 0x80 { end -= 1 }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    json.push_string(mut out, b, 0, end)
-    if end < b.len { out.push_str("...") }
-    std.text.from_utf8_lossy(out.view_of())
-}
