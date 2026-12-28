@@ -78,6 +78,16 @@ test "hcl values" {
     }
 }
 
+test "percent signs in hcl" {
+    provide { Sealed } {
+        // only the last one before the bracket is doubled
+        assert converted(.Json, .Hcl, "{\"a\": \"%{if}\", \"b\": \"%%{if}\", \"c\": \"%%%{if}\"}") ==
+            "a = \"%%{if}\"\nb = \"%%%{if}\"\nc = \"%%%%{if}\"\n"
+        // with code in it the text is escaped already
+        assert converted(.Json, .Hcl, "{\"a\": \"$${b} %%{c}\"}") == "a = \"$${b} %%{c}\"\n"
+    }
+}
+
 test "hcl heredocs" {
     provide { Sealed } {
         assert as_json("a = <<EOT\n  x\n y\nEOT\n") == "{\"a\":\"  x\\n y\\n\"}\n"

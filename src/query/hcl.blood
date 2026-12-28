@@ -820,18 +820,27 @@ priv fn fits_hcl(raw: [u8], b: [u8], style: u8) -> bool {
 priv fn push_hcl_template(b: [u8], quoted: bool, mut out: std.bytes.Bytes) {
     let s: HclScan = HclScan.new(b.to_vec())
     let whole: bool = s.is_template()
-    let from: u64 = 0
+    // where code is, and `$${` and `%%{`
+    let parts: Vec<(u64, u64)> = []
+    let code: bool = false
     let i: u64 = 0
     while i + 1 < b.len {
         let c: u8 = b[i]
+        let doubled: bool = b[i + 1] == c && i + 2 < b.len && b[i + 2] == '{'
         let n: u64 = if c != '$' && c != '%' { 0 }
             else if b[i + 1] == '{' { if c == '$' || whole { s.code_len(i) } else { 0 } }
-            else if b[i + 1] == c && i + 2 < b.len && b[i + 2] == '{' { 3 } else { 0 }
-        if n == 0 { i += 1; continue }
-        escape_hcl(b[from..i], quoted, mut out)
-        out.push_bytes(b[i..i + n])
-        i += n
-        from = i
+            else if doubled { 3 } else { 0 }
+        if n > 0 { parts.push((i, i + n)) }
+        if n > 0 && !doubled { code = true }
+        i += std.num.max(n, 1)
+    }
+    let from: u64 = 0
+    for (at, end) in parts {
+        // without code in it nobody has escaped the text
+        if !code && b[at] == '%' { continue }
+        escape_hcl(b[from..at], quoted, mut out)
+        out.push_bytes(b[at..end])
+        from = end
     }
     escape_hcl(b[from..], quoted, mut out)
 }
