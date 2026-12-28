@@ -191,7 +191,7 @@ pub fn Reader.line(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> Line fails 
     }
     if src[r.at] != '[' {
         let value: u32 = r.pair(src, mut t)?
-        if r.spans.on { r.spans.entries.push(Entry { at: at, end: r.at, value: value, from: names, to: names + r.path.len() }) }
+        if r.spans.on { r.spans.add_entry(Entry { at: at, end: r.at, value: value, from: names, to: names + r.path.len() }) }
         let note: uq.yaml.Text = r.after(src)?
         return .Pair { value, note }
     }
@@ -200,7 +200,7 @@ pub fn Reader.line(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> Line fails 
     r.key(src, mut t)?
     r.sign(src, ']')?
     if list { r.sign(src, ']')? }
-    if r.spans.on { r.spans.entries.push(Entry { at: at, end: r.at, list: list, from: names, to: names + r.path.len() }) }
+    if r.spans.on { r.spans.add_entry(Entry { at: at, end: r.at, list: list, from: names, to: names + r.path.len() }) }
     let note: uq.yaml.Text = r.after(src)?
     .Table { list, note }
 }

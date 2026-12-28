@@ -26,19 +26,58 @@ pub struct Entry {
     pub to: u64 = 0
 }
 
+/// `Name` and `Entry` with half the size, a file has many.
+@derive(Copy)
+priv struct SmallName {
+    priv text: uq.yaml.Text
+    priv at: u32
+    priv end: u32
+}
+
+@derive(Copy)
+priv struct SmallEntry {
+    priv at: u32
+    priv end: u32
+    priv value: u32
+    priv from: u32
+    priv parts: u32
+    priv list: bool
+}
+
 pub struct Spans {
     priv on: bool = false
     /// in the order of the file, without those in inline tables
-    pub entries: Vec<Entry> = []
+    pub entries: Vec<SmallEntry> = []
     /// the pairs in inline tables by their value
     pub inner: Map<u32, Entry>
-    pub names: Vec<Name> = []
+    pub names: Vec<SmallName> = []
     /// behind the last byte of every value, `pos` is the first one
-    pub ends: Vec<u64> = []
+    pub ends: Vec<u32> = []
     pub comments: Vec<uq.yaml.Text> = []
 }
 
 pub fn Spans.new() -> Spans { Spans { inner: Map.new() } }
+
+@inline
+pub fn Spans.entry(x: Spans, i: u64) -> Entry {
+    let e: SmallEntry = x.entries[i]
+    let from: u64 = e.from.to_u64()
+    Entry { at: e.at.to_u64(), end: e.end.to_u64(), value: e.value, list: e.list, from: from, to: from + e.parts.to_u64() }
+}
+
+@inline
+pub fn Spans.name(x: Spans, i: u64) -> Name {
+    let n: SmallName = x.names[i]
+    Name { text: n.text, at: n.at.to_u64(), end: n.end.to_u64() }
+}
+
+pub fn Spans.add_entry(mut x: Spans, e: Entry) {
+    x.entries.push(SmallEntry {
+        at: e.at.to_u32(), end: e.end.to_u32(), value: e.value, from: e.from.to_u32(), parts: (e.to - e.from).to_u32(), list: e.list
+    })
+}
+
+pub fn Spans.add_name(mut x: Spans, n: Name) { x.names.push(SmallName { text: n.text, at: n.at.to_u32(), end: n.end.to_u32() }) }
 
 /// They get filled, with room for what `src` has. The same as `Tree.expect`.
 priv fn Spans.on(src: [u8]) -> Spans {
@@ -69,5 +108,5 @@ pub fn read_spans(src: [u8], mut t: uq.yaml.Tree) -> Spans fails { uq.Bad, uq.Un
 pub fn Spans.add_value(mut x: Spans, mut t: uq.yaml.Tree, id: u32, at: u64, end: u64) {
     t.nodes[id].pos = at.to_u32()
     while x.ends.len() <= id.to_u64() { x.ends.push(0) }
-    x.ends[id.to_u64()] = end
+    x.ends[id.to_u64()] = end.to_u32()
 }

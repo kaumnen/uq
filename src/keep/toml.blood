@@ -46,7 +46,7 @@ pub struct Toml {
     /// where everything is, its values are nodes of `old`
     priv spans: uq.toml.Spans
     /// the first one is the root
-    priv spots: Vec<Spot> = []
+    priv spots: Vec<SmallSpot> = []
     /// spots by the hash of their key
     priv by_key: Map<u64, u32>
     /// the data before the expression
@@ -64,6 +64,38 @@ pub struct Toml {
     priv no_notes: bool = false
     /// it changed nothing
     priv untouched: bool = false
+}
+
+/// `Spot` with half the size. `FAR` is `NOWHERE`.
+@derive(Copy)
+priv struct SmallSpot {
+    priv kind: SpotKind
+    priv entry: u32
+    priv name: u32
+    priv up: u32
+    priv child: u32 = 0
+    priv last_child: u32 = 0
+    priv next: u32 = 0
+    priv first: u32 = FAR
+    priv last: u32 = 0
+    priv count: u32 = 0
+}
+
+priv const FAR: u32 = 0xffff_ffff
+
+@inline
+priv fn wide(n: u32) -> u64 { if n == FAR { NOWHERE } else { n.to_u64() } }
+
+@inline
+priv fn small(n: u64) -> u32 { if n == NOWHERE { FAR } else { n.to_u32() } }
+
+@inline
+pub fn Toml.spot(x: Toml, id: u32) -> Spot {
+    let p: SmallSpot = x.spots[id]
+    Spot {
+        kind: p.kind, entry: wide(p.entry), name: wide(p.name), up: p.up, child: p.child, last_child: p.last_child, next: p.next
+        first: wide(p.first), last: p.last.to_u64(), count: p.count.to_u64()
+    }
 }
 
 pub struct TomlEdits {
@@ -267,7 +299,7 @@ priv fn Toml.matches(x: Toml, y: Toml, a: uq.yaml.Tree, id: u32, at: u32, new: u
     if u.len() != v.len() { return false }
     let names: Map<u64, u64> = Map.new()
     let last: Vec<u64> = [0, 0, 0]
-    let item: u32 = if at != NO_SPOT && y.spots[at].kind == SpotKind.List { y.spots[at].child } else { 0 }
+    let item: u32 = if at != NO_SPOT && y.spot(at).kind == SpotKind.List { y.spot(at).child } else { 0 }
     for i in 0..u.len() {
         let j: u64 = i
         let to: u32 = item
@@ -279,10 +311,10 @@ priv fn Toml.matches(x: Toml, y: Toml, a: uq.yaml.Tree, id: u32, at: u32, new: u
                 if !b.bytes(x.src, b.nodes[v[j].key].text).eq(name) { return false }
             }
             to = if at == NO_SPOT { 0 } else { y.child(at, name) }
-            let group: u64 = if to == 0 { 0 } else { match y.spots[to].kind { .Pair => 0, .Dotted => 1, .Table | .List => 2 } }
+            let group: u64 = if to == 0 { 0 } else { match y.spot(to).kind { .Pair => 0, .Dotted => 1, .Table | .List => 2 } }
             if j < last[group] { return false }
             last[group] = j
-        } else if item != 0 { item = y.spots[item].next }
+        } else if item != 0 { item = y.spot(item).next }
         if !x.matches(y, a, u[i].val, if to == 0 { NO_SPOT } else { to }, v[j].val, depth + 1) { return false }
     }
     true
@@ -294,20 +326,24 @@ priv fn Toml.matches(x: Toml, y: Toml, a: uq.yaml.Tree, id: u32, at: u32, new: u
 pub fn Toml.child(x: Toml, at: u32, key: [u8]) -> u32 {
     let id: u32 = x.by_key.lookup(std.hash.xxh64(key, at.to_u64())) ?? 0
     if id == 0 { return 0 }
-    let p: Spot = x.spots[id]
-    if p.up == at && x.old.bytes(x.s, x.spans.names[p.name].text).eq(key) { id } else { 0 }
+    let p: Spot = x.spot(id)
+    if p.up == at && x.old.bytes(x.s, x.spans.name(p.name).text).eq(key) { id } else { 0 }
+}
+
+priv fn Toml.push_spot(mut x: Toml, p: Spot) {
+    x.spots.push(SmallSpot { kind: p.kind, entry: small(p.entry), name: small(p.name), up: p.up })
 }
 
 priv fn Toml.add_spot(mut x: Toml, p: Spot) -> u32 {
     let id: u32 = x.spots.len().to_u32()
-    let before: u32 = x.spots[p.up].last_child
+    let before: u32 = x.spot(p.up).last_child
     if before == 0 { x.spots[p.up].child = id } else { x.spots[before].next = id }
     x.spots[p.up].last_child = id
     if p.name != NOWHERE {
-        let h: u64 = std.hash.xxh64(x.old.bytes(x.s, x.spans.names[p.name].text), p.up.to_u64())
+        let h: u64 = std.hash.xxh64(x.old.bytes(x.s, x.spans.name(p.name).text), p.up.to_u64())
         x.by_key.insert(h, id)
     }
-    x.spots.push(p)
+    x.push_spot(p)
     id
 }
 
@@ -315,14 +351,14 @@ priv fn Toml.add_spot(mut x: Toml, p: Spot) -> u32 {
 priv fn Toml.find_spots(mut x: Toml) fails { NoWay } {
     x.spots.reserve(x.spans.names.len() + x.spans.entries.len() + 1)
     x.by_key.reserve(x.spans.names.len())
-    x.spots.push(Spot { kind: .Table })
+    x.push_spot(Spot { kind: .Table })
     let open: u32 = 0
     for i in 0..x.spans.entries.len() {
-        let e: uq.toml.Entry = x.spans.entries[i]
+        let e: uq.toml.Entry = x.spans.entry(i)
         let pair: bool = e.value != 0
         let at: u32 = if pair { open } else { 0 }
         for n in e.from..e.to {
-            let key: Vec<u8> = x.old.bytes(x.s, x.spans.names[n].text).to_vec()
+            let key: Vec<u8> = x.old.bytes(x.s, x.spans.name(n).text).to_vec()
             let id: u32 = x.child(at, key)
             if n + 1 == e.to {
                 if pair {
@@ -330,28 +366,28 @@ priv fn Toml.find_spots(mut x: Toml) fails { NoWay } {
                     at = x.add_spot(Spot { kind: .Pair, entry: i, name: n, up: at })
                 } else if e.list {
                     if id == 0 { id = x.add_spot(Spot { kind: .List, name: n, up: at }) }
-                    if x.spots[id].kind != SpotKind.List { fail NoWay {} }
+                    if x.spot(id).kind != SpotKind.List { fail NoWay {} }
                     at = x.add_spot(Spot { kind: .Table, entry: i, up: id })
                 } else {
                     if id == 0 { id = x.add_spot(Spot { kind: .Table, name: n, up: at }) }
-                    if x.spots[id].kind != SpotKind.Table || x.spots[id].entry != NOWHERE { fail NoWay {} }
-                    x.spots[id].entry = i
+                    if x.spot(id).kind != SpotKind.Table || x.spot(id).entry != NOWHERE { fail NoWay {} }
+                    x.spots[id].entry = i.to_u32()
                     at = id
                 }
                 continue
             }
             if id == 0 { id = x.add_spot(Spot { kind: if pair { .Dotted } else { .Table }, name: n, up: at }) }
-            let kind: SpotKind = x.spots[id].kind
+            let kind: SpotKind = x.spot(id).kind
             if pair && kind != SpotKind.Dotted || kind == SpotKind.Pair { fail NoWay {} }
-            at = if kind == SpotKind.List { x.spots[id].last_child } else { id }
+            at = if kind == SpotKind.List { x.spot(id).last_child } else { id }
         }
         if !pair { open = at }
         loop {
-            if x.spots[at].first == NOWHERE { x.spots[at].first = i }
-            x.spots[at].last = i
+            if x.spots[at].first == FAR { x.spots[at].first = i.to_u32() }
+            x.spots[at].last = i.to_u32()
             x.spots[at].count += 1
             if at == 0 { break }
-            at = x.spots[at].up
+            at = x.spot(at).up
         }
     }
 }
@@ -359,16 +395,16 @@ priv fn Toml.find_spots(mut x: Toml) fails { NoWay } {
 /// All entries in a spot, in the order of the file.
 pub fn Toml.entries_of(x: Toml, id: u32) -> Vec<u64> {
     let out: Vec<u64> = []
-    let p: Spot = x.spots[id]
+    let p: Spot = x.spot(id)
     if p.count == 0 { return out }
     if p.last - p.first + 1 == p.count { for i in p.first..p.last + 1 { out.push(i) }; return out }
     let todo: Vec<u32> = [id]
     while todo.len() > 0 {
         let at: u32 = todo[todo.len() - 1]
         todo.truncate(todo.len() - 1)
-        if x.spots[at].entry != NOWHERE { out.push(x.spots[at].entry) }
-        let c: u32 = x.spots[at].child
-        while c != 0 { todo.push(c); c = x.spots[c].next }
+        if x.spot(at).entry != NOWHERE { out.push(x.spot(at).entry) }
+        let c: u32 = x.spot(at).child
+        while c != 0 { todo.push(c); c = x.spot(c).next }
     }
     out.sort()
     out
@@ -381,9 +417,9 @@ pub fn Toml.pairs_of(x: Toml, id: u32) -> Vec<u64> {
     while todo.len() > 0 {
         let at: u32 = todo[todo.len() - 1]
         todo.truncate(todo.len() - 1)
-        if x.spots[at].entry != NOWHERE { out.push(x.spots[at].entry) }
-        let c: u32 = x.spots[at].child
-        while c != 0 { if x.is_pair(c) { todo.push(c) }; c = x.spots[c].next }
+        if x.spot(at).entry != NOWHERE { out.push(x.spot(at).entry) }
+        let c: u32 = x.spot(at).child
+        while c != 0 { if x.is_pair(c) { todo.push(c) }; c = x.spot(c).next }
     }
     out.sort()
     out
@@ -393,13 +429,13 @@ pub fn Toml.pairs_of(x: Toml, id: u32) -> Vec<u64> {
 pub fn Toml.path(x: Toml, id: u32, inner: bool) -> std.bytes.Bytes {
     let parts: Vec<u64> = []
     let at: u32 = id
-    while at != 0 && !(inner && x.spots[at].kind != SpotKind.Dotted) {
-        if x.spots[at].name != NOWHERE { parts.push(x.spots[at].name) }
-        at = x.spots[at].up
+    while at != 0 && !(inner && x.spot(at).kind != SpotKind.Dotted) {
+        if x.spot(at).name != NOWHERE { parts.push(x.spot(at).name) }
+        at = x.spot(at).up
     }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     for i in 0..parts.len() {
-        let n: uq.toml.Name = x.spans.names[parts[parts.len() - 1 - i]]
+        let n: uq.toml.Name = x.spans.name(parts[parts.len() - 1 - i])
         if i > 0 { out.push_byte('.') }
         out.push_bytes(x.s.view_of()[n.at..n.end])
     }
@@ -412,16 +448,16 @@ pub fn Toml.entry_from(x: Toml, at: u64) -> u64 {
     let hi: u64 = x.spans.entries.len()
     while lo < hi {
         let mid: u64 = (lo + hi) / 2
-        if x.spans.entries[mid].at < at { lo = mid + 1 } else { hi = mid }
+        if x.spans.entry(mid).at < at { lo = mid + 1 } else { hi = mid }
     }
     lo
 }
 
 /// Where the line of an entry starts.
-pub fn Toml.line_of(x: Toml, i: u64) -> u64 { std.num.max(line_start(x.s, x.spans.entries[i].at), x.start) }
+pub fn Toml.line_of(x: Toml, i: u64) -> u64 { std.num.max(line_start(x.s, x.spans.entry(i).at), x.start) }
 
 /// The line after it.
-pub fn Toml.end_of(x: Toml, i: u64) -> u64 { next_line(x.s, x.spans.entries[i].end) }
+pub fn Toml.end_of(x: Toml, i: u64) -> u64 { next_line(x.s, x.spans.entry(i).end) }
 
 priv fn is_empty_line(s: [u8], at: u64) -> bool { at < s.len && skip_blanks(s, at) >= line_end(s, at) }
 
@@ -445,7 +481,7 @@ priv fn note_start(s: [u8], at: u64, low: u64) -> u64 {
 /// an empty table to that.
 pub fn Toml.head_of(x: Toml, i: u64) -> u64 {
     let at: u64 = x.line_of(i)
-    if i == 0 || x.spans.entries[i].value == 0 && x.spans.entries[i - 1].value == 0 { return at }
+    if i == 0 || x.spans.entry(i).value == 0 && x.spans.entry(i - 1).value == 0 { return at }
     note_start(x.s, at, x.end_of(i - 1))
 }
 
@@ -474,9 +510,9 @@ pub fn Toml.top(x: Toml) -> u64 {
 
 /// Is there an empty line above the tables? For the tables of a list it can be another way.
 pub fn Toml.is_airy(x: Toml, list: u32) -> bool {
-    let second: u32 = if list == 0 || x.spots[list].child == 0 { 0 } else { x.spots[x.spots[list].child].next }
-    if second != 0 { return x.has_gap(x.spots[second].first) }
-    for i in 1..x.spans.entries.len() { if x.spans.entries[i].value == 0 { return x.has_gap(i) } }
+    let second: u32 = if list == 0 || x.spot(list).child == 0 { 0 } else { x.spot(x.spot(list).child).next }
+    if second != 0 { return x.has_gap(x.spot(second).first) }
+    for i in 1..x.spans.entries.len() { if x.spans.entry(i).value == 0 { return x.has_gap(i) } }
     true
 }
 

@@ -32,7 +32,7 @@ pub fn TomlEdits.value(mut d: TomlEdits, x: Toml, id: u32, old: u32, new: u32) f
     if toml_alike(x.old, x.s, old, x.new, x.src, new, notes, 0) { return }
     let v: uq.yaml.Node = x.old.nodes[id]
     let from: u64 = v.pos.to_u64()
-    let to: u64 = x.spans.ends[id.to_u64()]
+    let to: u64 = x.spans.ends[id.to_u64()].to_u64()
     if is_list(v) && v.kind == x.old.nodes[old].kind && v.kind == x.new.nodes[new].kind {
         let mark: (u64, u64, u64, u32) = (d.k.edits.len(), d.cuts.len(), d.notes, d.depth)
         let done: bool = try { d.cells(x, id, old, new)?; true } catch { NoWay {} => false }
@@ -69,7 +69,7 @@ pub fn TomlEdits.value_text(mut d: TomlEdits, x: Toml, id: u32, like: u32, singl
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let n: uq.yaml.Node = x.new.nodes[id]
     let from: u64 = if like == 0 { 0 } else { x.old.nodes[like].pos.to_u64() }
-    let was: [u8] = x.s.view_of()[from..(if like == 0 { from } else { x.spans.ends[like.to_u64()] })]
+    let was: [u8] = x.s.view_of()[from..(if like == 0 { from } else { x.spans.ends[like.to_u64()].to_u64() })]
     if n.kind is .Seq && n.child != 0 {
         // a list that is new in its place has its comments where they were
         if like == 0 && !d.strip && uq.toml.has_notes(x.new, id) { d.emit_new(x, id, single, indent, mut out)?; return out }
@@ -176,7 +176,7 @@ priv fn Toml.cells(x: Toml, id: u32) -> Vec<Cell> fails { NoWay } {
             let e: uq.toml.Entry = x.spans.inner.lookup(v) ?? fail NoWay {}
             e.at
         }
-        let end: u64 = x.spans.ends[v.to_u64()]
+        let end: u64 = x.spans.ends[v.to_u64()].to_u64()
         let i: u64 = end
         loop {
             while blank(s[i]) || s[i] == '\n' || s[i] == '\r' { i += 1 }
@@ -273,7 +273,7 @@ priv fn TomlEdits.cell(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>, i: 
             uq.toml.emit_key(name, mut out)
             let e: uq.toml.Entry = x.spans.inner.lookup(c.val) ?? fail NoWay {}
             let put: uq.yaml.Text = d.k.put(out.view_of())
-            d.k.replace(x.s, e.at, x.spans.names[e.from].end, put, VALUE)
+            d.k.replace(x.s, e.at, x.spans.name(e.from).end, put, VALUE)
         }
     } else if !d.strip && !x.old.bytes(x.s, x.old.extra(old.val).head).eq(x.new.bytes(x.src, x.new.extra(new.val).head)) {
         d.cell_note(x, if i == 0 { x.old.nodes[id].pos.to_u64() } else { cells[i - 1].after }, c, old.val, new.val)?
@@ -311,7 +311,7 @@ priv fn TomlEdits.new_piece(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>
         let wide: bool = true
         if cells.len() > 0 {
             let e: uq.toml.Entry = x.spans.inner.lookup(cells[0].val) ?? fail NoWay {}
-            wide = x.s[x.spans.names[e.from].end] != '='
+            wide = x.s[x.spans.name(e.from).end] != '='
         }
         p.text.push_str(if wide { " = " } else { "=" })
     } else {
@@ -352,7 +352,7 @@ priv fn TomlEdits.add_pieces(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell
     let s: [u8] = x.s
     let c: Cell = cells[if after != NOWHERE { after } else { next }]
     let line: u64 = d.line_of(s, c.at)
-    let close: u64 = x.spans.ends[id.to_u64()] - 1
+    let close: u64 = x.spans.ends[id.to_u64()].to_u64() - 1
     // the bracket is behind the last item
     let hangs: bool = !c.alone && after != NOWHERE && after + 1 == cells.len() && after > 0 && starts_line(s, c.at)
         && toml_has_break(s, cells[after - 1].end, c.at) && skip_blanks(s, c.after) == close
@@ -404,7 +404,7 @@ priv fn TomlEdits.drop_cells(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell
 /// Removes all items, false when there are comments that stay.
 priv fn TomlEdits.clear(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>) -> bool {
     let from: u64 = x.old.nodes[id].pos.to_u64() + 1
-    let to: u64 = x.spans.ends[id.to_u64()] - 1
+    let to: u64 = x.spans.ends[id.to_u64()].to_u64() - 1
     let n: u64 = 0
     for i in 0..cells.len() { if cells[i].alone { n += x.count_marks(x.cell_head(id, cells, i), next_line(x.s, cells[i].after)) } }
     if n != x.count_marks(from, to) { return false }
@@ -416,7 +416,7 @@ priv fn TomlEdits.clear(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>) ->
 priv fn TomlEdits.fill(mut d: TomlEdits, x: Toml, id: u32, b: Vec<Kid>) fails { NoWay } {
     let s: [u8] = x.s
     let from: u64 = x.old.nodes[id].pos.to_u64() + 1
-    let to: u64 = x.spans.ends[id.to_u64()] - 1
+    let to: u64 = x.spans.ends[id.to_u64()].to_u64() - 1
     let long: bool = toml_has_break(s, from, to)
     if long && !starts_line(s, to) { fail NoWay {} }
     let map: bool = x.old.nodes[id].kind is .Map

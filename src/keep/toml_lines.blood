@@ -126,8 +126,8 @@ priv fn TomlEdits.ends_empty(d: TomlEdits, fresh: Vec<Edit>, at: u64) -> bool {
 priv fn Toml.is_first_pair(x: Toml, from: u64, to: u64) -> bool {
     let i: u64 = x.entry_from(from)
     let j: u64 = x.entry_from(to)
-    i > 0 && x.spans.entries[i - 1].value == 0 && x.end_of(i - 1) == from && j < x.spans.entries.len()
-        && x.spans.entries[j].value != 0
+    i > 0 && x.spans.entry(i - 1).value == 0 && x.end_of(i - 1) == from && j < x.spans.entries.len()
+        && x.spans.entry(j).value != 0
 }
 
 // Comments.
@@ -156,11 +156,11 @@ priv fn indented(b: [u8], indent: [u8]) -> std.bytes.Bytes {
 pub fn TomlEdits.head(mut d: TomlEdits, x: Toml, i: u64, old: u32, new: u32) fails { NoWay } {
     let line: u64 = x.line_of(i)
     let from: u64 = if i == 0 { line } else { x.end_of(i - 1) }
-    let all: [uq.toml.Entry] = x.spans.entries
     let more: u64 = 0
-    if all[i].value == 0 && (i + 1 == all.len || all[i + 1].value == 0) {
+    let all: u64 = x.spans.entries.len()
+    if x.spans.entry(i).value == 0 && (i + 1 == all || x.spans.entry(i + 1).value == 0) {
         // all up to the next header are for an empty table
-        let below: (u64, u64) = (x.end_of(i), if i + 1 == all.len { x.s.len() } else { x.line_of(i + 1) })
+        let below: (u64, u64) = (x.end_of(i), if i + 1 == all { x.s.len() } else { x.line_of(i + 1) })
         if x.count_marks(from, line) == 0 && x.count_marks(below.0, below.1) > 0 { return d.note_lines(x, below.0, below.1, below.0, old, new, 0)? }
         if !d.strip && !x.old.bytes(x.s, x.old.extra(old).head).eq(x.new.bytes(x.src, x.new.extra(new).head)) {
             more = x.marks(below.0, below.1)
@@ -211,7 +211,7 @@ pub fn TomlEdits.line_note(mut d: TomlEdits, x: Toml, i: u64, old: u32, new: u32
     let a: [u8] = x.old.bytes(x.s, x.old.extra(old).line)
     let b: [u8] = x.new.bytes(x.src, x.new.extra(new).line)
     if d.strip || a.eq(b) { return }
-    let from: u64 = x.spans.entries[i].end
+    let from: u64 = x.spans.entry(i).end
     let to: u64 = line_end(x.s, from)
     if x.marks(from, to) != sum_notes(a) { fail NoWay {} }
     let text: std.bytes.Bytes = toml_line_note(b)?

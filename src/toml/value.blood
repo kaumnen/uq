@@ -52,7 +52,7 @@ pub fn Reader.key(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) fails { uq.Bad,
         let at: u64 = r.at
         let part: uq.yaml.Text = r.key_part(src, mut t)?
         r.path.push(part)
-        if r.spans.on { r.spans.names.push(Name { text: part, at: at, end: r.at }) }
+        if r.spans.on { r.spans.add_name(Name { text: part, at: at, end: r.at }) }
         r.at = skip_blanks(src, r.at)
         if byte_at(src, r.at) != '.' { return r.check_depth()? }
         r.at += 1

@@ -28,13 +28,13 @@ priv fn rising(v: Vec<u64>) -> Vec<bool> {
 /// Which spots can stay where they are. When some have to move, those with other tables in between come together.
 priv fn Toml.staying(x: Toml, spots: Vec<u32>) -> Vec<bool> {
     let firsts: Vec<u64> = []
-    for i in 0..spots.len() { firsts.push(x.spots[spots[i]].first) }
+    for i in 0..spots.len() { firsts.push(x.spot(spots[i]).first) }
     let out: Vec<bool> = rising(firsts)
     if !out.contains(false) { return out }
     let ids: Vec<u64> = []
     firsts.clear()
     for i in 0..spots.len() {
-        let p: Spot = x.spots[spots[i]]
+        let p: Spot = x.spot(spots[i])
         out[i] = false
         if p.last - p.first + 1 == p.count { ids.push(i); firsts.push(p.first) }
     }
@@ -224,31 +224,31 @@ pub fn TomlEdits.table(mut d: TomlEdits, x: Toml, at: u32, old: u32, new: u32) f
         if !is_pair {
             let place: (u64, bool) = x.table_place(at, table)
             // the one before it can go on below others
-            if table != 0 && next[i] != 0 && x.spots[next[i]].first < x.spots[table].last { place = (x.head_of(x.spots[next[i]].first), true) }
+            if table != 0 && next[i] != 0 && x.spot(next[i]).first < x.spot(table).last { place = (x.head_of(x.spot(next[i]).first), true) }
             d.put_table(x, place, text, x.is_airy(0))
             continue
         }
         let first: u32 = x.first_kid(at, true)
         if pair != 0 { d.insert(x, x.end_of(x.last_pair(pair)), text.view_of(), NEW) }
-        else if first != 0 { d.insert(x, x.head_of(x.spots[first].first), text.view_of(), NEW) }
+        else if first != 0 { d.insert(x, x.head_of(x.spot(first).first), text.view_of(), NEW) }
         else { fresh.push_bytes(text.view_of()) }
     }
     if fresh.len() > 0 { d.first_pairs(x, at, new, fresh) }
     else if b.len() == 0 && a.len() > 0 { d.empty_table(x, at, new) }
-    else if x.spots[at].kind == SpotKind.Table && x.spots[at].entry == NOWHERE && x.new.extra(new).head.len > 0 && at != 0 && !d.strip {
+    else if x.spot(at).kind == SpotKind.Table && x.spot(at).entry == NOWHERE && x.new.extra(new).head.len > 0 && at != 0 && !d.strip {
         let text: std.bytes.Bytes = d.new_header(x, at, new)
         if x.is_airy(0) { text.push_byte('\n') }
-        d.insert(x, x.head_of(x.spots[at].first), text.view_of(), VALUE)
+        d.insert(x, x.head_of(x.spot(at).first), text.view_of(), VALUE)
     }
     d.depth -= 1
 }
 
 /// Goes with the pairs of its table and not below a header of its own.
-pub fn Toml.is_pair(x: Toml, id: u32) -> bool { x.spots[id].kind == SpotKind.Pair || x.spots[id].kind == SpotKind.Dotted }
+pub fn Toml.is_pair(x: Toml, id: u32) -> bool { x.spot(id).kind == SpotKind.Pair || x.spot(id).kind == SpotKind.Dotted }
 
 /// Can the new value be where the old one is?
 priv fn Toml.fits(x: Toml, id: u32, val: u32) -> bool {
-    match x.spots[id].kind {
+    match x.spot(id).kind {
         .Pair => true
         .Dotted | .Table => x.new.nodes[val].kind is .Map
         .List => uq.toml.has_tables(x.new, val, false)
@@ -257,18 +257,18 @@ priv fn Toml.fits(x: Toml, id: u32, val: u32) -> bool {
 
 /// The first key of a table that is a pair, or the first that is none. 0 when there is none.
 priv fn Toml.first_kid(x: Toml, at: u32, pair: bool) -> u32 {
-    let c: u32 = x.spots[at].child
-    while c != 0 && x.is_pair(c) != pair { c = x.spots[c].next }
+    let c: u32 = x.spot(at).child
+    while c != 0 && x.is_pair(c) != pair { c = x.spot(c).next }
     c
 }
 
 /// A map is written in braces where others are.
 priv fn Toml.goes_inline(x: Toml, at: u32, val: u32) -> bool {
-    if uq.toml.is_plain(x.new, val) || x.spots[at].kind == SpotKind.Dotted { return true }
-    let c: u32 = if x.new.nodes[val].kind is .Map { x.spots[at].child } else { 0 }
+    if uq.toml.is_plain(x.new, val) || x.spot(at).kind == SpotKind.Dotted { return true }
+    let c: u32 = if x.new.nodes[val].kind is .Map { x.spot(at).child } else { 0 }
     while c != 0 {
-        if x.spots[c].kind == SpotKind.Pair && x.old.nodes[x.spans.entries[x.spots[c].entry].value].kind is .Map { return true }
-        c = x.spots[c].next
+        if x.spot(c).kind == SpotKind.Pair && x.old.nodes[x.spans.entry(x.spot(c).entry).value].kind is .Map { return true }
+        c = x.spot(c).next
     }
     false
 }
@@ -281,19 +281,19 @@ priv fn Toml.near(x: Toml, at: u32, pair: u32) -> u64 {
 
 /// The last pair of a dotted key, there can be tables with headers in it too.
 priv fn Toml.last_pair(x: Toml, id: u32) -> u64 {
-    if x.spots[id].kind == SpotKind.Pair { return x.spots[id].entry }
+    if x.spot(id).kind == SpotKind.Pair { return x.spot(id).entry }
     let last: u64 = 0
-    let c: u32 = x.spots[id].child
+    let c: u32 = x.spot(id).child
     while c != 0 {
         if x.is_pair(c) { last = std.num.max(last, x.last_pair(c)) }
-        c = x.spots[c].next
+        c = x.spot(c).next
     }
     last
 }
 
 /// Edits for something that stays where it is.
 priv fn TomlEdits.spot(mut d: TomlEdits, x: Toml, id: u32, old: Kid, new: Kid) fails { NoWay } {
-    let p: Spot = x.spots[id]
+    let p: Spot = x.spot(id)
     if new.key != 0 {
         let name: [u8] = x.new.bytes(x.src, x.new.nodes[new.key].text)
         if !name.eq(x.old.bytes(x.s, x.old.nodes[old.key].text)) { d.rename(x, id, name) }
@@ -303,7 +303,7 @@ priv fn TomlEdits.spot(mut d: TomlEdits, x: Toml, id: u32, old: Kid, new: Kid) f
         .Pair => {
             d.head(x, p.entry, old.val, new.val)?
             d.line_note(x, p.entry, old.val, new.val)?
-            d.value(x, x.spans.entries[p.entry].value, old.val, new.val)?
+            d.value(x, x.spans.entry(p.entry).value, old.val, new.val)?
         }
         .Dotted => {
             d.head(x, p.first, old.val, new.val)?
@@ -324,16 +324,16 @@ priv fn TomlEdits.rename(mut d: TomlEdits, x: Toml, id: u32, name: [u8]) {
     let inner: bool = x.is_pair(id)
     // which part of the key it is
     let part: u64 = 0
-    let up: u32 = x.spots[id].up
-    while up != 0 && !(inner && x.spots[up].kind != SpotKind.Dotted) {
-        if x.spots[up].name != NOWHERE { part += 1 }
-        up = x.spots[up].up
+    let up: u32 = x.spot(id).up
+    while up != 0 && !(inner && x.spot(up).kind != SpotKind.Dotted) {
+        if x.spot(up).name != NOWHERE { part += 1 }
+        up = x.spot(up).up
     }
     let all: Vec<u64> = x.entries_of(id)
     for i in 0..all.len() {
-        let e: uq.toml.Entry = x.spans.entries[all[i]]
+        let e: uq.toml.Entry = x.spans.entry(all[i])
         if (e.value != 0) != inner { continue }
-        let n: uq.toml.Name = x.spans.names[e.from + part]
+        let n: uq.toml.Name = x.spans.name(e.from + part)
         let put: uq.yaml.Text = d.k.put(out.view_of())
         d.k.replace(x.s, n.at, n.end, put, VALUE)
     }
@@ -342,7 +342,7 @@ priv fn TomlEdits.rename(mut d: TomlEdits, x: Toml, id: u32, name: [u8]) {
 /// The line after an entry and what belongs to it: comments below an empty table are its own.
 pub fn Toml.stop_of(x: Toml, i: u64) -> u64 {
     let to: u64 = x.end_of(i)
-    if x.spans.entries[i].value != 0 { return to }
+    if x.spans.entry(i).value != 0 { return to }
     let next: u64 = if i + 1 < x.spans.entries.len() { note_start(x.s, x.line_of(i + 1), to) } else { x.s.len() }
     let n: u64 = x.mark_from(next)
     if n > x.mark_from(to) { next_line(x.s, x.spans.comments[n - 1].at.to_u64()) } else { to }
@@ -369,13 +369,13 @@ priv fn TomlEdits.moved(mut d: TomlEdits, x: Toml, id: u32, old: Kid, new: Kid) 
     let edits: Vec<Edit> = d.k.edits.view_of()[first..d.k.edits.len()].to_vec()
     d.k.edits.truncate(first)
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let dotted: bool = x.spots[id].kind == SpotKind.Dotted
+    let dotted: bool = x.spot(id).kind == SpotKind.Dotted
     let all: Vec<u64> = if dotted { x.pairs_of(id) } else { x.entries_of(id) }
     let used: Vec<bool> = std.Vec.filled(edits.len(), false)
     let i: u64 = 0
     while i < all.len() {
         let from: u64 = x.head_of(all[i])
-        if out.len() > 0 && x.spans.entries[all[i]].value == 0 && x.is_airy(0) { out.push_byte('\n') }
+        if out.len() > 0 && x.spans.entry(all[i]).value == 0 && x.is_airy(0) { out.push_byte('\n') }
         while i + 1 < all.len() && all[i + 1] == all[i] + 1 { i += 1 }
         let to: u64 = x.stop_of(all[i])
         for k in 0..edits.len() {
@@ -402,11 +402,11 @@ priv fn TomlEdits.moved(mut d: TomlEdits, x: Toml, id: u32, old: Kid, new: Kid) 
 
 /// Where a new table goes, and is that above another one?
 priv fn Toml.table_place(x: Toml, at: u32, after: u32) -> (u64, bool) {
-    if after != 0 { return (x.below(x.spots[after].last), false) }
+    if after != 0 { return (x.below(x.spot(after).last), false) }
     let first: u32 = x.first_kid(at, false)
-    if first != 0 { return (x.head_of(x.spots[first].first), true) }
-    if x.spots[at].count == 0 { return (x.tail(), false) }
-    (x.below(x.spots[at].last), false)
+    if first != 0 { return (x.head_of(x.spot(first).first), true) }
+    if x.spot(at).count == 0 { return (x.tail(), false) }
+    (x.below(x.spot(at).last), false)
 }
 
 priv fn TomlEdits.put_table(mut d: TomlEdits, x: Toml, place: (u64, bool), text: std.bytes.Bytes, airy: bool) {
@@ -437,7 +437,7 @@ priv fn TomlEdits.new_header(mut d: TomlEdits, x: Toml, at: u32, new: u32) -> st
 
 /// Pairs for a table without any.
 priv fn TomlEdits.first_pairs(mut d: TomlEdits, x: Toml, at: u32, new: u32, pairs: std.bytes.Bytes) {
-    let p: Spot = x.spots[at]
+    let p: Spot = x.spot(at)
     if p.entry != NOWHERE {
         let to: u64 = x.end_of(p.entry)
         if p.count == 1 { to = x.below(p.entry) } else {
@@ -456,7 +456,7 @@ priv fn TomlEdits.first_pairs(mut d: TomlEdits, x: Toml, at: u32, new: u32, pair
 
 /// What is left of a table that had no header of its own.
 priv fn TomlEdits.empty_table(mut d: TomlEdits, x: Toml, at: u32, new: u32) {
-    let p: Spot = x.spots[at]
+    let p: Spot = x.spot(at)
     if at == 0 || p.entry != NOWHERE { return }
     let dotted: bool = p.kind == SpotKind.Dotted
     let out: std.bytes.Bytes = if dotted { x.path(at, true) } else { d.new_header(x, at, new) }
@@ -469,8 +469,8 @@ pub fn TomlEdits.list(mut d: TomlEdits, x: Toml, id: u32, old: u32, new: u32) fa
     let a: Vec<Kid> = toml_kids(x.old, x.s, old)
     let b: Vec<Kid> = toml_kids(x.new, x.src, new)
     let spots: Vec<u32> = []
-    let c: u32 = x.spots[id].child
-    while c != 0 { spots.push(c); c = x.spots[c].next }
+    let c: u32 = x.spot(id).child
+    while c != 0 { spots.push(c); c = x.spot(c).next }
     if spots.len() != a.len() { fail NoWay {} }
     let from: Vec<u64> = x.pair_items(a, b)?.0
     let stays: Vec<bool> = std.Vec.filled(a.len(), false)
@@ -510,12 +510,12 @@ priv fn TomlEdits.like_others(mut d: TomlEdits, x: Toml, id: u32, text: std.byte
     let lay: uq.yaml.Tree = uq.yaml.Tree.new()
     let found: uq.toml.Spans = try { uq.toml.read_spans(text.view_of(), mut lay)? } catch { uq.Bad { .. } | uq.Unsupported { .. } => fail NoWay {} }
     d.notes = add(d.notes, mark_notes(text.view_of(), found.comments))
-    let first: u64 = x.spots[id].first
-    if first == NOWHERE || x.spans.entries[first].value != 0 { return text.clone() }
+    let first: u64 = x.spot(id).first
+    if first == NOWHERE || x.spans.entry(first).value != 0 { return text.clone() }
     let s: [u8] = x.s
-    let header: [u8] = s[x.line_of(first)..x.spans.entries[first].at]
+    let header: [u8] = s[x.line_of(first)..x.spans.entry(first).at]
     let pair: [u8] = header
-    if first + 1 < x.spans.entries.len() && x.spans.entries[first + 1].value != 0 { pair = s[x.line_of(first + 1)..x.spans.entries[first + 1].at] }
+    if first + 1 < x.spans.entries.len() && x.spans.entry(first + 1).value != 0 { pair = s[x.line_of(first + 1)..x.spans.entry(first + 1).at] }
     if header.len + pair.len == 0 { return text.clone() }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let b: [u8] = text.view_of()
@@ -536,11 +536,11 @@ priv fn TomlEdits.pair_text(mut d: TomlEdits, x: Toml, at: u32, near: u64, new: 
     let single: bool = false
     let like: u64 = near
     if near != NOWHERE {
-        let e: uq.toml.Entry = x.spans.entries[near]
+        let e: uq.toml.Entry = x.spans.entry(near)
         indent = s[x.line_of(near)..e.at]
         single = x.is_single(e.value) ?? false
     } else {
-        for i in 0..x.spans.entries.len() { if x.spans.entries[i].value != 0 { like = i; break } }
+        for i in 0..x.spans.entries.len() { if x.spans.entry(i).value != 0 { like = i; break } }
     }
     let head: std.bytes.Bytes = toml_note_lines(x.new, x.src, new.val, indent)
     let note: std.bytes.Bytes = toml_line_note(x.new.bytes(x.src, x.new.extra(new.val).line))?
@@ -570,8 +570,8 @@ priv fn Toml.gap_around(x: Toml, i: u64, len: u64, align: bool) -> (u64, u64) {
     // the longest key in a column has one space too
     let column: bool = g.0 > 1
     let k: u64 = i
-    while k > 0 && x.spans.entries[k - 1].value != 0 { k -= 1 }
-    while !column && k < x.spans.entries.len() && x.spans.entries[k].value != 0 {
+    while k > 0 && x.spans.entry(k - 1).value != 0 { k -= 1 }
+    while !column && k < x.spans.entries.len() && x.spans.entry(k).value != 0 {
         let h: (u64, u64, u64) = x.gap_of(k)
         column = h.0 > 1 && h.2 == g.2
         k += 1
@@ -581,8 +581,8 @@ priv fn Toml.gap_around(x: Toml, i: u64, len: u64, align: bool) -> (u64, u64) {
 
 /// Blanks before and after the `=` of an entry, and how far the `=` is from the start of its key.
 priv fn Toml.gap_of(x: Toml, i: u64) -> (u64, u64, u64) {
-    let e: uq.toml.Entry = x.spans.entries[i]
-    let end: u64 = x.spans.names[e.to - 1].end
+    let e: uq.toml.Entry = x.spans.entry(i)
+    let end: u64 = x.spans.name(e.to - 1).end
     let sign: u64 = skip_blanks(x.s, end)
     (sign - end, skip_blanks(x.s, sign + 1) - sign - 1, sign - e.at)
 }
