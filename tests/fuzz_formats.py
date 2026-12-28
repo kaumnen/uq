@@ -162,6 +162,9 @@ def main():
         if "ini" in (source, target):
             # yq has no comments for ini, all else is the same. keep_ini.py checks the comments
             expr = f'... comments="" | {expr}'
+            if source == target:
+                # uq fails here, ini files have no lists
+                expr = expr.replace("[1, {}]", "1")
         elif "lua" in (source, target):
             # the same for lua, notes_lua.py checks them
             expr = f'... comments="" | {expr}'

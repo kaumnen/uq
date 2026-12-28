@@ -21,6 +21,7 @@ test "ini edits keep the rest" {
     provide { Sealed } {
         let doc: str = "; top\n\n[a] ; one\nx  = 'y'   # two\n; three\n\n; four\n[b]\nz: %(x)s\nx: 1"
         assert ini_edited(".a.x = \"y\"", doc) == doc
+        for e in [".a.l = [1]", ".l = [1]", ".a.z.y = 1", ".n.m.k = 1"] { assert ini_edited(e, doc) == "bad" }
         assert ini_edited(".a.x = \"q\"", doc) == doc.replace("'y'", "'q'")
         assert ini_edited(".b.x = 2", doc) == doc.replace("x: 1", "x: 2")
         assert ini_edited(".b.n = \"c;d\"", doc) == "${doc}\nn: `c;d`"

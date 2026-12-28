@@ -468,6 +468,8 @@ password = `a;b`
 size = 10
 ```
 
+Lists, and maps in a section, have no place in an INI file: an expression that adds one fails. From other formats uq writes what fits and leaves them out.
+
 A comment starts with `;` or `#`, and new ones get the sign that the file has. One above a section or key belongs to that key: `.db | key | head_comment` reads it and `.db head_comment = "new"` sets it.
 
 Values that take others with `%(name)s` are printed with the result. With `-i` they stay as they are in the file, except those that the expression changes. A key that is only `-` becomes `#1`, `#2` and so on.
