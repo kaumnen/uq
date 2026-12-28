@@ -343,6 +343,12 @@ priv fn Printer.value(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut o
         else if tag == uq.yaml.TAG_STR { p.quoter.push(mut out, b) }
         else if tag == uq.yaml.TAG_NULL { out.push_str("\"\"") }
         else if tag == uq.yaml.TAG_TIMESTAMP && !is_toml_date(b) { p.quoter.push(mut out, b) }
+        else if tag == uq.yaml.TAG_TIMESTAMP && b.len > 12 && b[12] == ':' {
+            // an hour has two digits in TOML
+            out.push_bytes(b[..11])
+            out.push_byte('0')
+            out.push_bytes(b[11..])
+        }
         else if plain_form(b, tag) is .Some(form) { out.push_bytes(form.view_of()) }
         else { out.push_bytes(b) }
         return

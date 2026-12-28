@@ -82,7 +82,9 @@ priv fn date_parts(b: [u8]) -> Option<DateParts> {
         p.between = b[i]
         i += 1
     }
-    i = like(b, i, "00:00")
+    // `T7:32:00Z` gets read too
+    let short: bool = p.between == 'T' && like(b, i, "0:00:00") != 0
+    i = like(b, i, if short { "0:00" } else { "00:00" })
     if i == 0 { return .None }
     p.time = true
     let seconds: u64 = like(b, i, ":00")
@@ -95,8 +97,8 @@ priv fn date_parts(b: [u8]) -> Option<DateParts> {
             while i < b.len && is_digit(b[i]) { i += 1 }
         }
     }
-    if i == b.len { return .Some(p) }
-    if !p.day { return .None }
+    if i == b.len && !short { return .Some(p) }
+    if i == b.len || !p.day { return .None }
     p.zone = b[i]
     if (b[i] == 'Z' || b[i] == 'z') && i + 1 == b.len { return .Some(p) }
     let near: bool = i + 2 < b.len && (b[i + 1] < '2' || b[i + 1] == '2' && b[i + 2] < '4')

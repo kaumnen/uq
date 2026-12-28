@@ -94,7 +94,7 @@ def hcl_alike(want, got, about, doc):
 def toml_alike(want, got, about, doc):
     """Where uq reads and prints toml in another way than yq on purpose: `*` and `?` in keys are no patterns, `{a.b = 1, a.c = 2}` has
     both, `x = [{a = 1}]` stays on one line, so that the next key doesn't end up in it, pairs come before all tables, and `.5`, `010`,
-    `.inf` or `True` get the form that TOML has. keep_toml.py compares these with Python. All comments are printed, also those behind
+    `.inf`, `True` or an hour with one digit get the form that TOML has. keep_toml.py compares these with Python. All comments are printed, also those behind
     headers and in arrays, and a table that only has tables keeps its header when it has one"""
     def bare(s):
         # without comments, and arrays on one line
@@ -115,6 +115,7 @@ def toml_alike(want, got, about, doc):
 
     def lines(s):
         s = bare(re.sub(r"\x1b\[[\d;]*m", "", s)) if to_toml else s
+        s = re.sub(r"(\d-\d\dT)(?=\d:)", r"\g<1>0", s)
         s = re.sub(r"\b(true|false)\b", lambda m: m[0].lower(), re.sub(r'"(\d{4}-\d[^"]*)"', r"\1", s), flags=re.I)
         s = re.sub(r"(?<![\w.+-])[-+]?(\.?(inf|nan)\b|0[xob][\da-f_]+|[\d.][\d_.]*(e[-+]?\d+)?)", number, s, flags=re.I)
         return sorted(x.strip() for x in s.splitlines() if x.strip())
@@ -141,6 +142,9 @@ def lua_alike(want, got):
         return re.sub(r"(?<=[\da-f])_(?=[\da-f])|(?<![\w.])\+(?=[\d.])", "", s, flags=re.I)
     return common(want) == common(got)
 
+
+# comments="" doesn't get all comments of a key that is there twice, yq prints none in lua
+NOTE = re.compile(r"^\s*--.*\n", re.M)
 
 # what yq can't read or write: dates and times without a zone or seconds, comments in inline tables, signs before nan, binary
 # numbers, dates in lua, a list from toml, one row of csv
@@ -191,9 +195,13 @@ def main():
 
     def on_purpose(want, got, about, doc):
         _, source, _, target = about.split()[:4]
+
+        def twice():
+            return has_key_twice(os.path.abspath(sys.argv[1]), doc, source)
+
         check = hcl_alike if source == "hcl" else toml_alike if "toml" in (source, target) else alike
         return check(want, got, about, doc) or target == "ini" and ini_alike(want, got) \
-            or target == "lua" and lua_alike(want, got) or "sort_keys" in about and has_key_twice(os.path.abspath(sys.argv[1]), doc, source)
+            or target == "lua" and (lua_alike(want, got) or lua_alike(want, NOTE.sub("", got)) and twice()) or "sort_keys" in about and twice()
 
     compare(sys.argv[1], job, seconds, seed, on_purpose,
             lambda args, text: plain(text) if args[1] == "json" else text, lambda error: ONLY_UQ.search(error.strip()))
