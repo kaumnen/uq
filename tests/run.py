@@ -74,6 +74,9 @@ def alike(want, got, about, doc):
     if common(want) == common(got):
         return True
     if "props" in about:
+        if "@props" in about:
+            # in a text in json or yaml
+            want, got = (x.replace("\\n", "\n").replace('"', "") for x in (want, got))
         want, got = without_notes(want, got)
         if common(want) == common(got):
             return True
