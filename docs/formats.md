@@ -577,6 +577,16 @@ name,age
 ana,31
 ```
 
+A single map prints as one row, without the names.
+
+```sh
+uq '.[] | select(.name == "ben")' people.csv
+```
+
+```csv
+ben,25
+```
+
 CSV can be made from a list of maps or a list of lists. `--csv-separator` sets another character.
 
 ## Lua

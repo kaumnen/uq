@@ -174,6 +174,12 @@ def read_csv(out, tmp, data, tab=","):
     return [numbers(r, w) for r, w in zip(rows, want)] + rows[len(want):], want
 
 
+def read_csv_rows(out, tmp, data):
+    want = [[text(v) for v in row.values()] for row in data]
+    rows = list(csv.reader(io.StringIO(out.decode(), newline=""), strict=True))
+    return [numbers(r, w) for r, w in zip(rows, want)] + rows[len(want):], want
+
+
 def read_tsv(out, tmp, data):
     return read_csv(out, tmp, data, "\t")
 
@@ -273,6 +279,7 @@ FORMATS = {
     "hcl list": ("hcl", read_hcl_list, None, lambda rnd: without(tree(KEYS)(rnd)), "[.[]]"),
     "xml": ("xml", read_xml, "xmllint", lambda rnd: without(tree(NAMES)(rnd)), '{"r": .}'),
     "csv": ("csv", read_csv, None, table, "."),
+    "csv rows": ("csv", read_csv_rows, None, table, ".[]"),
     "tsv": ("tsv", read_tsv, None, table, "."),
     "ini": ("ini", read_ini, None, sections, "."),
     "props": ("props", read_props, "java", tree(NAMES), "."),

@@ -5,6 +5,12 @@ namespace uq
 priv fn is_comma(c: u8) -> bool { c != 0 && c != '"' && c != '\r' && c != '\n' }
 
 pub fn Eval.write_csv(e: Eval, id: u32, comma: u8, mut out: std.bytes.Bytes) fails { Bad, Unsupported } {
+    if e.kind(id) is .Map {
+        let row: Vec<u32> = []
+        let k: u32 = e.first(id)
+        while k != 0 { row.push(e.next(k)); k = e.next(e.next(k)) }
+        return if row.len() > 0 { e.csv_row(row, comma, mut out)? }
+    }
     if !(e.kind(id) is .Seq) { fail Bad { msg: "CSV encoding only works for arrays, got: ${e.tag_name(id)}" } }
     let first: u32 = e.first(id)
     if first == 0 { return }

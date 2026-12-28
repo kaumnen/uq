@@ -96,6 +96,7 @@ CASES = [
     (one(), "-i empty a.yml"),
     (one(), "-i -o toml .b a.yml"),
     (one(), "-i -o hcl .b a.yml"),
+    (one(), "-i -o csv . a.yml"),
     (one(text=""), "-i .a=2 a.yml"),
     (one(text="a: 1\n---\na: 2\n"), "-i .[]=3 a.yml"),
     (one(text="a: 1\n---\na: [\n"), "-i .a=2 a.yml"),
