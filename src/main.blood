@@ -141,6 +141,11 @@ priv fn print_late(mut w: Work, o: Opts) needs { World, Posix } fails { Bad, Uns
 }
 
 priv fn print_all(mut w: Work, r: Ctx, o: Opts) needs { World, Posix } fails { Bad, Unsupported } {
+    let spans: bool = w.by_spans && r.len == 1
+    if spans && o.input == Format.Toml && !o.exit_status {
+        w.edited = by_spans(mut w, w.e.pool[r.at], o)?
+        if w.edited is .Some(_) { return }
+    }
     // the same as `Tree.expect`
     if w.p.out.len() == 0 { w.p.out.reserve(std.num.min(w.e.src.len() * 2, 1 << 30)) }
     for i in 0..r.len {
@@ -156,9 +161,9 @@ priv fn print_all(mut w: Work, r: Ctx, o: Opts) needs { World, Posix } fails { B
         w.p.out.clear()
         w.written += 1
     }
-    if w.by_spans && r.len == 1 {
+    if spans {
         let id: u32 = w.e.pool[r.at]
-        w.edited = if o.input == Format.Toml { by_spans(mut w, id) }
+        w.edited = if o.input == Format.Toml { if o.exit_status { by_spans(mut w, id, o)? } else { .None } }
             else { ini.edited(w.e.src.view_range(0, w.first), o.ini, w.root, mut w.e.t, w.e.src.view_of(), id) }
     }
     if r.len > 0 && w.rest.len() > 0 {
@@ -330,9 +335,10 @@ priv fn new_text(mut w: Work, o: Opts) -> std.bytes.Bytes needs { World, Posix }
     if w.before is .Some(old) { if by_rows(w.e.src, old.view_of(), w.p.out.view_of(), o) is .Some(b) { return b } }
     let text: Option<std.bytes.Bytes> = if !w.keep.on { .None } else if is_json(o.input) { w.keep.finish_json(w.e.src.view_range(0, w.first)) }
         else { w.keep.finish(w.e.src.view_range(0, w.first), o.header) }
-    let all: std.bytes.Bytes = std.bytes.Bytes.new()
-    if text is .Some(b) { all.push_bytes(b.view_of()); all.push_bytes(w.below.view_of()) }
-    else { print_late(mut w, o)?; std.mem.swap(mut all, mut w.p.out) }
+    let all: std.bytes.Bytes = match text {
+        .Some(b) => { b.push_bytes(w.below.view_of()); b }
+        .None => { print_late(mut w, o)?; std.mem.take(mut w.p.out) }
+    }
     w.keep.put_cr(mut all)
     all
 }
@@ -352,32 +358,46 @@ priv fn by_rows(file: [u8], old: [u8], new: [u8], o: Opts) -> Option<std.bytes.B
 }
 
 /// The TOML file with only what the expression changed, or `.None` when that is not possible. `id` is what it made.
-priv fn by_spans(mut w: Work, id: u32) -> Option<std.bytes.Bytes> needs { World } {
-    let file: Vec<u8> = w.e.src.view_range(0, w.first).to_vec()
+priv fn by_spans(mut w: Work, id: u32, o: Opts) -> Option<std.bytes.Bytes> needs { World, Posix } fails { Bad, Unsupported } {
     let old: Eval = Eval.new()
-    let new: Eval = Eval.new()
-    try {
-        let old_root: u32 = read_toml(mut old, file)?
-        let tree: yaml.Tree = std.mem.replace(mut w.e.t, yaml.Tree.new())
-        let x: keep.Toml = keep.Toml.new(move file, std.mem.replace(mut old.t, yaml.Tree.new()), old_root, w.root
-            move tree, std.mem.take(mut w.e.src), id, w.e.opts.expr)
-        let out: std.bytes.Bytes = x.edited()?
-        let root: u32 = read_toml(mut new, out.view_of())?
-        if x.is_right(out.view_of(), new.t, root) && !x.is_short(out.view_of(), w.p.out.view_of()) { return .Some(out) }
-    } catch {
-        Bad { .. } => return .None
-        Unsupported { .. } => return .None
-        keep.NoWay {} => return .None
-    }
-    .None
+    let read: (u32, toml.Spans) = try { read_toml(mut old, w.e.src.view_range(0, w.first))? } catch { Bad { .. } | Unsupported { .. } => return .None }
+    let x: keep.Toml = keep.Toml.new(std.mem.take(mut old.src), std.mem.replace(mut old.t, yaml.Tree.new()), move read.1, read.0, w.root
+        std.mem.replace(mut w.e.t, yaml.Tree.new()), std.mem.take(mut w.e.src), id, w.e.opts.expr)
+    let out: Option<std.bytes.Bytes> = edit_toml(mut x)
+    let missing: Vec<u64> = if out is .Some(b) { x.missing_notes(b.view_of()) } else { [] }
+    let back: (yaml.Tree, Vec<u8>) = x.give_back()
+    w.e.t = back.0
+    w.e.src = back.1
+    if missing.len() == 0 { return out }
+    // it is fine when the whole print doesn't have them either
+    let printed: std.bytes.Bytes = std.mem.take(mut w.p.out)
+    w.p.node(mut w.e, id, o)?
+    let short: bool = keep.has_note(w.p.out.view_of(), missing)
+    w.p.out = printed
+    if short { .None } else { out }
 }
 
-/// The root of a TOML file, an empty map when it has no keys.
-priv fn read_toml(mut e: Eval, b: [u8]) -> u32 needs { World } fails { Bad, Unsupported } {
+/// The new text, read again and compared.
+priv fn edit_toml(mut x: keep.Toml) -> Option<std.bytes.Bytes> needs { World } {
+    let new: Eval = Eval.new()
+    try {
+        let out: std.bytes.Bytes = x.edited()?
+        let read: (u32, toml.Spans) = read_toml(mut new, out.view_of())?
+        if x.is_right(std.mem.take(mut new.src), std.mem.replace(mut new.t, yaml.Tree.new()), move read.1, read.0) { .Some(out) } else { .None }
+    } catch {
+        Bad { .. } => .None
+        Unsupported { .. } => .None
+        keep.NoWay {} => .None
+    }
+}
+
+/// The root of a TOML file, an empty map when it has no keys, and where everything is.
+priv fn read_toml(mut e: Eval, b: [u8]) -> (u32, toml.Spans) needs { World } fails { Bad, Unsupported } {
     e.src = b.to_vec()
     e.t.expect(b.len)
-    let r: toml.Reader = toml.Reader.new(0)
-    r.next(mut e)? ?? e.t.add(yaml.Node { kind: .Map, tag: yaml.TAG_MAP })
+    let read: (Option<u32>, toml.Spans) = toml.read_all(mut e)?
+    let root: u32 = read.0 ?? e.t.add(yaml.Node { kind: .Map, tag: yaml.TAG_MAP })
+    (root, move read.1)
 }
 
 /// Reads a text again: the sum of all in it, and how it is printed.

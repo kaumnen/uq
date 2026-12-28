@@ -43,8 +43,7 @@ pub struct Toml {
     /// the text of the file, and where it starts behind a byte order mark
     priv s: Vec<u8>
     priv start: u64 = 0
-    /// its values and where they are
-    priv lay: uq.yaml.Tree
+    /// where everything is, its values are nodes of `old`
     priv spans: uq.toml.Spans
     /// the first one is the root
     priv spots: Vec<Spot> = []
@@ -63,6 +62,8 @@ pub struct Toml {
     priv notes: u64 = 0
     /// the expression is about all comments, also those that the data doesn't have
     priv no_notes: bool = false
+    /// it changed nothing
+    priv untouched: bool = false
 }
 
 pub struct TomlEdits {
@@ -75,12 +76,12 @@ pub struct TomlEdits {
     priv depth: u32 = 0
 }
 
-/// `s` is the file, `old` what was read from it and `new` what the expression made of `was_root`, with its text in `src`.
-pub fn Toml.new(move s: Vec<u8>, move old: uq.yaml.Tree, old_root: u32, was_root: u32
+/// `s` is the file, `old` and `spans` what was read from it and `new` what the expression made of `was_root`, with its text in `src`.
+pub fn Toml.new(move s: Vec<u8>, move old: uq.yaml.Tree, move spans: uq.toml.Spans, old_root: u32, was_root: u32
     move new: uq.yaml.Tree, move src: Vec<u8>, root: u32, expr: str) -> Toml {
     let start: u64 = if std.bytes.starts_with(s, "\u{feff}") { 3 } else { 0 }
     Toml {
-        s: s, start: start, lay: uq.yaml.Tree.new(), spans: uq.toml.Spans.new(), by_key: Map.new()
+        s: s, start: start, spans: spans, by_key: Map.new()
         old: old, old_root: old_root, was_root: was_root, new: new, src: src, root: root
         no_notes: expr.replace(" ", "").contains("...comments=\"\"")
     }
@@ -89,11 +90,9 @@ pub fn Toml.new(move s: Vec<u8>, move old: uq.yaml.Tree, old_root: u32, was_root
 /// The new text of the file. It still has to be read again, see `is_right`.
 pub fn Toml.edited(mut x: Toml) -> std.bytes.Bytes fails { NoWay } {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let lay: uq.yaml.Tree = uq.yaml.Tree.new()
-    x.spans = try { uq.toml.read_spans(x.s, mut lay)? } catch { uq.Bad { .. } | uq.Unsupported { .. } => fail NoWay {} }
-    x.lay = lay
     x.notes = x.marks(0, x.s.len())
-    if !(x.no_notes && x.notes != 0) && x.is_untouched() { out.push_bytes(x.s); return out }
+    x.untouched = x.is_untouched()
+    if !(x.no_notes && x.notes != 0) && x.untouched { out.push_bytes(x.s); return out }
     if !(x.new.nodes[x.root].kind is .Map) { fail NoWay {} }
     x.find_spots()?
     let d: TomlEdits = TomlEdits { k: Keep.new(false) }
@@ -115,7 +114,16 @@ pub fn Toml.edited(mut x: Toml) -> std.bytes.Bytes fails { NoWay } {
     if had && !ends_empty_line(x.s) {
         while ends_empty_line(out.view_of()) { out.truncate(out.len() - (if out.byte(out.len() - 2) == '\r' { 2 } else { 1 })) }
     }
+    x.forget_file()
     out
+}
+
+/// Frees what only the edits need.
+priv fn Toml.forget_file(mut x: Toml) {
+    x.old = uq.yaml.Tree.new()
+    x.spans = uq.toml.Spans.new()
+    x.spots = []
+    x.by_key = Map.new()
 }
 
 priv fn ends_empty_line(b: [u8]) -> bool { b.ends_with("\n\n") || b.ends_with("\n\r\n") }
@@ -127,32 +135,38 @@ priv fn Toml.is_untouched(x: Toml) -> bool {
     x.old.nodes[x.old_root].child == 0 && x.new.nodes[x.root].tag == uq.yaml.TAG_NULL
 }
 
-/// `b` is the new text, `t` and `root` what was read from it. Is it what the expression made?
-pub fn Toml.is_right(x: Toml, b: [u8], t: uq.yaml.Tree, root: u32) -> bool {
-    let y: Toml = Toml.new(b.to_vec(), uq.yaml.Tree.new(), 0, 0, uq.yaml.Tree.new(), [], 0, "")
-    let lay: uq.yaml.Tree = uq.yaml.Tree.new()
-    y.spans = try { uq.toml.read_spans(b, mut lay)? } catch { uq.Bad { .. } | uq.Unsupported { .. } => return false }
-    y.lay = lay
-    if mark_notes(b, y.spans.comments) != x.notes { return false }
+/// `b` is the new text, `t`, `spans` and `root` what was read from it. Is it what the expression made?
+pub fn Toml.is_right(x: Toml, move b: Vec<u8>, move t: uq.yaml.Tree, move spans: uq.toml.Spans, root: u32) -> bool {
+    let y: Toml = Toml.new(move b, move t, move spans, root, 0, uq.yaml.Tree.new(), [], 0, "")
+    if mark_notes(y.s, y.spans.comments) != x.notes { return false }
     // that can have keys twice
-    if b.eq(x.s) && x.is_untouched() { return true }
-    if t.nodes[root].child == 0 && !(x.new.nodes[x.root].kind is .Map) { return true }
+    if x.untouched && y.s.view_of().eq(x.s) { return true }
+    if y.old.nodes[root].child == 0 && !(x.new.nodes[x.root].kind is .Map) { return true }
     try { y.find_spots()? } catch { NoWay {} => return false }
-    x.matches(y, t, root, 0, x.root, 0)
+    x.matches(y, y.old, root, 0, x.root, 0)
 }
 
-/// Is there a new comment in `print`, how the whole file is printed, that has no place in `b`?
-pub fn Toml.is_short(x: Toml, b: [u8], print: [u8]) -> bool {
+/// The sums of the new comments that have no place in `b`.
+pub fn Toml.missing_notes(x: Toml, b: [u8]) -> Vec<u64> {
     let all: Vec<u64> = []
     toml_note_sums(x.new, x.src, x.root, 0, mut all)
-    if all.len() == 0 { return false }
+    if all.len() == 0 { return all }
     let before: std.Set<u64> = note_set(x.s)
     let have: std.Set<u64> = note_set(b)
     all.retain({ (h: u64) -> bool => !before.contains(h) && !have.contains(h) })
-    if all.len() == 0 { return false }
-    let there: std.Set<u64> = note_set(print)
-    for i in 0..all.len() { if there.contains(all[i]) { return true } }
+    all
+}
+
+/// Is one of these comments in a file?
+pub fn has_note(b: [u8], sums: Vec<u64>) -> bool {
+    let there: std.Set<u64> = note_set(b)
+    for i in 0..sums.len() { if there.contains(sums[i]) { return true } }
     false
+}
+
+/// Returns what the expression made and its text.
+pub fn Toml.give_back(mut x: Toml) -> (uq.yaml.Tree, Vec<u8>) {
+    (std.mem.replace(mut x.new, uq.yaml.Tree.new()), std.mem.take(mut x.src))
 }
 
 // The data.
@@ -268,7 +282,7 @@ pub fn Toml.child(x: Toml, at: u32, key: [u8]) -> u32 {
     let id: u32 = x.by_key.lookup(std.hash.xxh64(key, at.to_u64())) ?? 0
     if id == 0 { return 0 }
     let p: Spot = x.spots[id]
-    if p.up == at && x.lay.bytes(x.s, x.spans.names[p.name].text).eq(key) { id } else { 0 }
+    if p.up == at && x.old.bytes(x.s, x.spans.names[p.name].text).eq(key) { id } else { 0 }
 }
 
 priv fn Toml.add_spot(mut x: Toml, p: Spot) -> u32 {
@@ -277,7 +291,7 @@ priv fn Toml.add_spot(mut x: Toml, p: Spot) -> u32 {
     if before == 0 { x.spots[p.up].child = id } else { x.spots[before].next = id }
     x.spots[p.up].last_child = id
     if p.name != NOWHERE {
-        let h: u64 = std.hash.xxh64(x.lay.bytes(x.s, x.spans.names[p.name].text), p.up.to_u64())
+        let h: u64 = std.hash.xxh64(x.old.bytes(x.s, x.spans.names[p.name].text), p.up.to_u64())
         x.by_key.insert(h, id)
     }
     x.spots.push(p)
@@ -286,6 +300,8 @@ priv fn Toml.add_spot(mut x: Toml, p: Spot) -> u32 {
 
 /// Fails for keys that are there twice.
 priv fn Toml.find_spots(mut x: Toml) fails { NoWay } {
+    x.spots.reserve(x.spans.names.len() + x.spans.entries.len() + 1)
+    x.by_key.reserve(x.spans.names.len())
     x.spots.push(Spot { kind: .Table })
     let open: u32 = 0
     for i in 0..x.spans.entries.len() {
@@ -293,7 +309,7 @@ priv fn Toml.find_spots(mut x: Toml) fails { NoWay } {
         let pair: bool = e.value != 0
         let at: u32 = if pair { open } else { 0 }
         for n in e.from..e.to {
-            let key: Vec<u8> = x.lay.bytes(x.s, x.spans.names[n].text).to_vec()
+            let key: Vec<u8> = x.old.bytes(x.s, x.spans.names[n].text).to_vec()
             let id: u32 = x.child(at, key)
             if n + 1 == e.to {
                 if pair {

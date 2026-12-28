@@ -267,7 +267,7 @@ priv fn Toml.goes_inline(x: Toml, at: u32, val: u32) -> bool {
     if uq.toml.is_plain(x.new, val) || x.spots[at].kind == SpotKind.Dotted { return true }
     let c: u32 = if x.new.nodes[val].kind is .Map { x.spots[at].child } else { 0 }
     while c != 0 {
-        if x.spots[c].kind == SpotKind.Pair && x.lay.nodes[x.spans.entries[x.spots[c].entry].value].kind is .Map { return true }
+        if x.spots[c].kind == SpotKind.Pair && x.old.nodes[x.spans.entries[x.spots[c].entry].value].kind is .Map { return true }
         c = x.spots[c].next
     }
     false

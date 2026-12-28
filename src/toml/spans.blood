@@ -40,10 +40,28 @@ pub struct Spans {
 
 pub fn Spans.new() -> Spans { Spans { inner: Map.new() } }
 
+/// They get filled, with room for what `src` has. The same as `Tree.expect`.
+priv fn Spans.on(src: [u8]) -> Spans {
+    let lines: u64 = std.bytes.count_byte(src, '\n') + 1
+    let x: Spans = Spans { on: true, inner: Map.new() }
+    x.entries.reserve(lines)
+    x.names.reserve(lines)
+    x.ends.reserve(lines * 2)
+    x
+}
+
+/// Reads the text of `e`: the root as `Reader.next` returns it, and where everything is.
+pub fn read_all(mut e: uq.Eval) -> (Option<u32>, Spans) needs { uq.World } fails { uq.Bad, uq.Unsupported } {
+    let r: Reader = Reader.new(0)
+    r.spans = Spans.on(e.src.view_of())
+    let root: Option<u32> = r.next(mut e)?
+    (root, std.mem.replace(mut r.spans, Spans.new()))
+}
+
 /// Reads all values into `t`, they don't get a place there.
 pub fn read_spans(src: [u8], mut t: uq.yaml.Tree) -> Spans fails { uq.Bad, uq.Unsupported } {
     let r: Reader = Reader.new(0)
-    r.spans.on = true
+    r.spans = Spans.on(src)
     loop { if r.line(src, mut t)? is .End { break } }
     std.mem.replace(mut r.spans, Spans.new())
 }

@@ -6,15 +6,15 @@ priv fn toml_edited(file: str, want: str) -> str needs { World } {
     let new: Eval = Eval.new()
     let back: Eval = Eval.new()
     try {
-        let a: u32 = read_toml(mut old, file)?
-        let b: u32 = read_toml(mut new, want)?
+        let a: (u32, toml.Spans) = read_toml(mut old, file)?
+        let b: u32 = read_toml(mut new, want)?.0
         // nothing in `new` is a node of `old`
         let far: u32 = new.t.nodes.len().to_u32()
-        let x: keep.Toml = keep.Toml.new(std.bytes.of_str(file), std.mem.replace(mut old.t, yaml.Tree.new()), a, far
+        let x: keep.Toml = keep.Toml.new(std.bytes.of_str(file), std.mem.replace(mut old.t, yaml.Tree.new()), move a.1, a.0, far
             std.mem.replace(mut new.t, yaml.Tree.new()), std.mem.take(mut new.src), b, "")
         let out: str = std.text.from_utf8_lossy(x.edited()?.view_of())
-        let c: u32 = read_toml(mut back, out)?
-        if x.is_right(out, back.t, c) { out } else { "wrong" }
+        let c: (u32, toml.Spans) = read_toml(mut back, out)?
+        if x.is_right(std.mem.take(mut back.src), std.mem.replace(mut back.t, yaml.Tree.new()), move c.1, c.0) { out } else { "wrong" }
     } catch {
         Bad { .. } => "bad"
         Unsupported { .. } => "bad"

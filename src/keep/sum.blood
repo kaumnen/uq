@@ -119,7 +119,7 @@ pub fn Keep.is_right(k: Keep, b: [u8], header: bool) -> bool {
     }
     parser.spans = true
     let t: uq.yaml.Tree = uq.yaml.Tree.new()
-    t.expect(b.len)
+    t.nodes.reserve(k.room)
     let none: uq.yaml.Size = t.size()
     let docs: u64 = 0
     try {

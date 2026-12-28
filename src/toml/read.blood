@@ -32,7 +32,7 @@ pub struct Reader {
     /// the comments of a file that has nothing else
     pub only: Vec<u8> = []
     priv keys: uq.yaml.Index
-    /// only `read_spans` fills it
+    /// only `read_spans` and `read_all` fill it
     priv spans: Spans
 }
 

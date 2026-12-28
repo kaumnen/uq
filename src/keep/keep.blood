@@ -44,6 +44,8 @@ pub struct Keep {
     /// false when the file has to be printed as a whole
     pub on: bool = false
     pub docs: Vec<Before> = []
+    /// how many nodes the biggest document has room for
+    priv room: u64 = 0
     /// every comment line of the file
     priv marks: Vec<uq.yaml.Text> = []
     /// where the first document starts
@@ -119,12 +121,23 @@ priv fn with_cr(b: [u8], mut out: std.bytes.Bytes) {
 pub fn Keep.remember(mut k: Keep, mut p: uq.yaml.Parser, t: uq.yaml.Tree, root: u32, extras_from: u64) {
     let from: u64 = p.ends_from.to_u64()
     let b: Before = Before { nodes_from: p.ends_from, extras_from: extras_from.to_u32(), root: root, at: p.doc_at }
-    b.nodes = t.nodes.view_of()[from..t.nodes.len()].to_vec()
+    b.nodes = k.copy_nodes(t, from)
     b.extras = t.extras.view_of()[extras_from..t.extras.len()].to_vec()
     b.ends = std.mem.take(mut p.ends)
     k.docs.push(move b)
     let marks: Vec<uq.yaml.Text> = std.mem.take(mut p.marks)
     k.marks.append_move(move marks)
+}
+
+/// The nodes from number `from` on, with room for some more. The new text gets as much room when it is read, so that it can
+/// use the same memory again.
+pub fn Keep.copy_nodes(mut k: Keep, t: uq.yaml.Tree, from: u64) -> Vec<uq.yaml.Node> {
+    let n: u64 = t.nodes.len() - from
+    let room: u64 = n + n / 64 + 64
+    let out: Vec<uq.yaml.Node> = Vec.with_capacity(room)
+    for i in from..t.nodes.len() { out.push(t.nodes[i]) }
+    k.room = std.num.max(k.room, room)
+    out
 }
 
 /// Goes to document `i`.
@@ -212,6 +225,8 @@ pub fn Keep.finish(mut k: Keep, s: [u8], header: bool) -> Option<std.bytes.Bytes
     let full: bool = s.len == 0 || s[s.len - 1] == '\n'
     let open: u64 = if full { NOWHERE } else { k.open_block(s) }
     let edits: Vec<Edit> = if open == NOWHERE { [] } else { k.edits.clone() }
+    // frees the old document before the new text is read
+    k.b = Before {}
     try { k.apply(s, 0, s.len, 0, mut out)? } catch { NoWay {} => return .None }
     if k.is_right(out.view_of(), header) { return .Some(move out) }
     if full { return .None }

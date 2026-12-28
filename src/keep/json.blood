@@ -42,7 +42,7 @@ pub struct Fit {
 /// Remembers the document that `r` just read.
 pub fn Keep.remember_json(mut k: Keep, mut r: uq.json.Reader, t: uq.yaml.Tree, root: u32, extras_from: u64) {
     let b: Before = Before { nodes_from: root, extras_from: extras_from.to_u32(), root: root }
-    b.nodes = t.nodes.view_of()[root.to_u64()..t.nodes.len()].to_vec()
+    b.nodes = k.copy_nodes(t, root.to_u64())
     b.extras = t.extras.view_of()[extras_from..t.extras.len()].to_vec()
     b.ends = std.mem.take(mut r.ends)
     k.docs.push(move b)
@@ -89,6 +89,8 @@ pub fn Keep.finish_json(mut k: Keep, s: [u8]) -> Option<std.bytes.Bytes> {
     if k.come == 0 && k.wiped { k.strip_json(s); k.spared = 0 }
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len + k.text.len())
     try { k.apply(s, 0, s.len, 0, mut out)? } catch { NoWay {} => return .None }
+    // frees the old document before the new text is read
+    k.b = Before {}
     if k.is_right_json(out.view_of()) { .Some(move out) } else { .None }
 }
 
@@ -96,7 +98,7 @@ pub fn Keep.finish_json(mut k: Keep, s: [u8]) -> Option<std.bytes.Bytes> {
 pub fn Keep.is_right_json(mut k: Keep, b: [u8]) -> bool {
     let r: uq.json.Reader = uq.json.Reader.new(0)
     let t: uq.yaml.Tree = uq.yaml.Tree.new()
-    t.expect(b.len)
+    t.nodes.reserve(k.room)
     let none: uq.yaml.Size = t.size()
     let docs: u64 = 0
     let notes: u64 = 0
