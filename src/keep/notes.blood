@@ -89,6 +89,8 @@ pub fn Keep.mark_below(k: Keep, s: [u8], stop: u64) -> u64 {
 }
 
 pub fn Keep.feet(k: Keep, t: uq.yaml.Tree, s: [u8], x: Item) -> Feet fails { NoWay } {
+    // without a line break at the end of the file
+    if x.stop > s.len { fail NoWay {} }
     let from: u64 = k.mark_below(s, x.stop)
     let to: u64 = std.num.max(k.mark_at(skip_gap(s, x.stop)), from)
     // the last entries, from the outside in

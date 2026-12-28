@@ -182,6 +182,7 @@ FILES = [
     ("x:\n  a:\n    k:   1\n    # in a\n# the end", '.x.a.k = {"z": 1}', "x:\n  a:\n    k:\n      z: 1\n    # in a\n# the end"),
     ("x:\n  l:\n    - m: 1\n    # in x\n# the end\n", '.x.l = [{"m": 1}]', "x:\n  l:\n    - m: 1\n    # in x\n# the end\n"),
     ("b:   1 # one\na:   1\nb:   2 # two\n", "sort_keys(.)", "a:   1\nb:   1 # one\nb:   2 # two\n"),
+    ("a: 1\nb:\n ? c:\n    - 1\n    - 2", '.b = "x"', "a: 1\nb: x\n"),
     ("args:\n- a\n# - b\n\nx:   1\n", '.args = {"c": 1}', "args:\n  c: 1\n# - b\n\nx:   1\n"),
 ]
 
