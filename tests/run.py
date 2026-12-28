@@ -64,6 +64,8 @@ def alike(want, got, about, doc):
     `doc` the input"""
     def common(s):
         s = re.sub(r"\x1b\[\d*m", "", s)
+        # behind other text too
+        s = re.sub(r"[+-]?Inf|NaN", lambda m: {"-": "-.inf", "N": ".nan"}.get(m[0][0], ".inf"), s)
         s = re.sub(r"(?<![\w.])\+?(-?)\.?(inf|nan)\b", lambda m: m[1] + m[2].lower(), s, flags=re.I)
         s = re.sub(r"""(\\*["'])(yes|no|on|off|=|[-+]?\d[\d_]*(:[0-5]?\d)+(\.[\d_]*)?)\1""", r"\2", s, flags=re.I)
         long = r"\d{7,}" if "json" in about or "e+" in want else r"\d{7,15}(?!\d)"
