@@ -228,6 +228,7 @@ FILES = [
     ]),
     ("[[a]]\nx = 1\n\n# second\n[[a]]\nx = 2\n", '.a[1] head_comment = "new"', "[[a]]\nx = 1\n\n# new\n[[a]]\nx = 2\n"),
     ('[p]\nx = ["a"]\n"*" = ["b"]\n\n[q]\ny = 1\n', ".q.y = 2", '[p]\nx = ["a"]\n"*" = ["b"]\n\n[q]\ny = 2\n'),
+    ("a = { b = { s = 'x' }, b = { t = 1 } }\n", ".z = 1", "a = { b = { s = 'x' }, b = { t = 1 } }\nz = 1\n"),
 ]
 
 # `P` is a path that is there, `V` a value

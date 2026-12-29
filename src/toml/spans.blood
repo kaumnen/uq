@@ -105,6 +105,13 @@ pub fn read_spans(src: [u8], mut t: uq.yaml.Tree) -> Spans fails { uq.Bad, uq.Un
     std.mem.replace(mut r.spans, Spans.new())
 }
 
+/// Where a value starts and ends, `.None` for one that is not in the text itself.
+pub fn Spans.place(x: Spans, t: uq.yaml.Tree, id: u32) -> Option<(u64, u64)> {
+    let at: u32 = t.nodes[id].pos
+    if at == uq.yaml.NO_POS || id.to_u64() >= x.ends.len() || x.ends[id.to_u64()] <= at { return .None }
+    .Some((at.to_u64(), x.ends[id.to_u64()].to_u64()))
+}
+
 pub fn Spans.add_value(mut x: Spans, mut t: uq.yaml.Tree, id: u32, at: u64, end: u64) {
     t.nodes[id].pos = at.to_u32()
     while x.ends.len() <= id.to_u64() { x.ends.push(0) }
