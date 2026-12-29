@@ -11,6 +11,7 @@ Usage:
   uq [flags] [expression] [file]...
   uq eval-all [flags] [expression] [file]...    read all files, then run the expression once
   uq mcp [--root DIR] [--read-only]             let AI agents use uq, see uq mcp --help
+  uq completion bash|zsh|fish|powershell        print a script that lets the shell complete flags with tab
 
 Examples:
   uq '.stuff' file.yml                          print the node \"stuff\"
@@ -22,11 +23,12 @@ Examples:
 Flags:
   -i, --inplace                       change the first file, in YAML, JSON, TOML, HCL, INI and
                                       NestedText only what it has to
-      --reformat                      with -i, print the whole file again, also what -P, -I and -c do
+      --reformat                      print the whole file again with -i, also what -P, -I and -c do
   -n, --null-input                    don't read any input
-  -p, --input-format FORMAT           yaml, kyaml, json, jsonc, xml, toml, hcl, ini, nestedtext, lua, props,
-                                      csv, tsv, base64, base64url or uri, by default what the file name says
-  -o, --output-format FORMAT          the same ones or shell, by default like the input
+  -p, --input-format FORMAT           format of the input: yaml, kyaml, json, jsonc, xml, toml, hcl, ini,
+                                      nestedtext, lua, props, csv, tsv, base64, base64url or uri,
+                                      by default what the file name says
+  -o, --output-format FORMAT          format of the output: the same ones or shell, by default like the input
   -C, --colors                        always print with colors, by default only a terminal gets them
   -M, --no-colors                     never print with colors
   -I, --indent N                      spaces for each level (2)
@@ -39,7 +41,7 @@ Flags:
       --header-preprocess=false       treat what is before the first document like any other yaml
   -e, --exit-status                   exit with 1 when all results are null or false, or there are none
   -s, --split-exp EXPRESSION          write every result to a file with this name, $$index counts them
-      --split-exp-file FILE           read that expression from a file
+      --split-exp-file FILE           read the expression for --split-exp from a file
       --expression EXPRESSION         for expressions that look like a file
       --from-file FILE                read the expression from a file
       --ini-key-value-delimiters CHARS
@@ -60,22 +62,22 @@ Flags:
                                       let --split-exp write outside of the current folder
       --csv-separator CHARACTER       what is between the cells of csv (,)
       --csv-auto-parse=false          don't read lists and maps in cells of csv, keep them as text
-      --tsv-auto-parse=false          the same for tsv
+      --tsv-auto-parse=false          don't read lists and maps in cells of tsv
       --properties-separator TEXT     what to write between key and value (\" = \")
       --properties-array-brackets     a[0].b for places in lists, not a.0.b
       --shell-key-separator TEXT      what is between the keys in names of shell variables (_)
       --security-force-never-escape-shell-output
-                                      with -r: no quotes in shell output, not even where it is unsafe without them
+                                      no quotes in shell output with -r, not even where it is unsafe without them
       --lua-prefix TEXT               what to write before a document in lua (\"return \")
-      --lua-suffix TEXT               and after it (\";\\n\")
-      --lua-unquoted                  a = 1, not [\"a\"] = 1
+      --lua-suffix TEXT               what to write after a document in lua (\";\\n\")
+      --lua-unquoted                  write keys like a = 1, not [\"a\"] = 1
       --lua-globals                   a global variable for each key
       --security-disable-file-ops     no expression can load files
-      --security-disable-env-ops      or read environment variables
+      --security-disable-env-ops      no expression can read environment variables
       --security-enable-system-operator
                                       let expressions run programs with system
-  -h, --help
-  -V, --version
+  -h, --help                          print this text
+  -V, --version                       print the version
 
 What uq can't do yet ends with exit code 3.
 "

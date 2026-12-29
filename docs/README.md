@@ -5,6 +5,7 @@
 - [Formats](formats.md): YAML, JSON, XML, TOML, HCL, INI, NestedText, CSV and the others
 - [Recipes](recipes.md): ready to copy
 - [MCP](mcp.md): uq as a tool for AI agents
+- [Tab completion](completion.md): for bash, zsh, fish and PowerShell
 
 ```
 uq [flags] [expression] [file]...

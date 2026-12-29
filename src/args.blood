@@ -296,7 +296,6 @@ pub fn parse_args(args: Vec<str>) -> Opts needs { std.sys.Fs } fails { Bad, Unsu
                 "eval" | "e" => {}
                 "eval-all" | "ea" => { r.o.together = true }
                 "help" => { r.o.help = true }
-                "completion" | "__complete" | "__completeNoDesc" => { fail Unsupported { what: arg } }
                 _ => { r.words.push(arg) }
             }
         } else { r.words.push(arg) }

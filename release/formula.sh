@@ -38,10 +38,12 @@ class Uq < Formula
   def install
     bin.install "uq"
     prefix.install "LICENSES.txt"
+    generate_completions_from_executable(bin/"uq", "completion")
   end
 
   test do
     assert_equal "2\n", pipe_output("#{bin}/uq .a.b", "a: {b: 2}\n")
+    assert_match "uq __complete", (zsh_completion/"_uq").read
   end
 end
 END

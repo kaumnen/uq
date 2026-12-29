@@ -322,6 +322,8 @@ priv fn wants_colors(o: Opts) -> bool needs { std.sys.Env, std.sys.Stdio } {
 }
 
 priv fn start(args: Vec<str>) needs { World, std.sys.Stdio, Posix, std.os.Libc } fails { Bad, Unsupported, std.sys.IoError } {
+    if args.len() > 0 && args[0] == "completion" { std.sys.Stdio.write_out(completion_script(args.slice(1, args.len()))?)?; return }
+    if args.len() > 0 && args[0] == "__complete" { std.sys.Stdio.write_out(complete(args.slice(1, args.len())))?; return }
     let o: Opts = parse_args(args)?
     if o.help || o.version { std.sys.Stdio.write_out(if o.help { HELP } else { VERSION })?; return }
     let w: Work = Work { e: Eval.new(), p: Printer.new(), keep: keep.Keep.new(wants_edits(o)), by_rows: wants_rows(o), by_spans: wants_spans(o) }

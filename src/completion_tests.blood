@@ -1,0 +1,46 @@
+namespace uq
+
+/// The words uq offers, without what they do.
+priv fn offers(line: str) -> str {
+    let out: Vec<str> = []
+    for l in complete(line.split(" ")).lines() { out.push(l.split("\t")[0].clone()) }
+    std.text.join(out, " ")
+}
+
+test "all flags of the help exist and take what it says" {
+    let flags: Vec<Flag> = known_flags()
+    assert flags.len() > 45
+    for f in flags {
+        let kind: Takes = takes(f.name) ?? { assert false; return }
+        assert (kind is .Value) == (f.value != "")
+        assert f.short == 0 || long_name(f.short) == f.name
+        assert f.about != "" && !f.about.contains("  ")
+    }
+    for name in FORMATS { assert known_format(name) is .Some(_) && HELP.contains(name) }
+}
+
+test "values of flags" {
+    assert offers("-f =") == "extract process :none"
+    assert offers("-e -f =") == "extract process :none"
+    assert offers("=--front-matter=") == "--front-matter=extract --front-matter=process :none"
+    assert offers("=-ef") == "-ef :none" && offers("=-efp") == "-efextract -efprocess :none" && offers("=-ef=") == "-ef=extract -ef=process :none"
+    assert offers("=-r=") == "-r=true -r=false :none"
+    assert offers("-o =").contains("shell") && !offers("-p =").contains("shell")
+    assert offers("--from-file =") == ":files" && offers("=--from-file=x") == ":files"
+    assert offers("-I =") == ":none" && offers("=-é") == ":none" && offers("=--nope=") == ":none"
+}
+
+test "words that bash takes apart" {
+    assert offers("--front-matter ==") == "--front-matter=extract --front-matter=process :none"
+    assert offers("--front-matter = =ex") == "--front-matter=extract --front-matter=process :none"
+    assert offers("--front-matter = extract =") == offers("--front-matter=extract =")
+    assert offers(".a = =") == ":files"
+}
+
+test "commands and files" {
+    assert offers("=").starts_with("eval-all ") && offers("=").ends_with(" completion :files")
+    assert offers("-i =") == "eval-all :files" && offers("-s x =") == "eval-all :files" && offers("-sx =") == "eval-all :files"
+    assert offers(". =") == ":files" && offers("- =") == ":files" && offers("-- =") == ":files" && offers("-- =-x") == ":files"
+    assert offers("mcp --root =") == ":dirs" && offers("mcp =--root=x") == ":dirs"
+    assert offers("completion =") == "bash zsh fish powershell :none" && offers("completion zsh =") == ":none"
+}

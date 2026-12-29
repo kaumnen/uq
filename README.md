@@ -50,6 +50,8 @@ Or without Scoop, in PowerShell:
 curl.exe -fsSL -o uq.exe https://github.com/kaumnen/uq/releases/latest/download/uq_windows_amd64.exe
 ```
 
+[Tab completion](docs/completion.md) works in bash, zsh, fish and PowerShell. Homebrew sets it up by itself.
+
 To remove it, run `brew uninstall uq` or `scoop uninstall uq`, or delete the file.
 
 ## Usage
@@ -138,7 +140,6 @@ docker run --rm -v "$PWD:/workdir" ghcr.io/kaumnen/uq '.services.web.image' comp
 - some parts of jq's language
 - Lua files with code in them
 - UTF-16
-- shell completion
 - `uq mcp` and time zone names like `Europe/Oslo` on Windows
 - Intel Macs
 

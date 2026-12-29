@@ -44,6 +44,10 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -yq libxml2-utils lua5.4
           python3 tests/valid.py ./uq --all "$SEED"
+      - name: press tab in bash, zsh, fish and powershell
+        run: |
+          sudo apt-get install -yq zsh fish
+          python3 tests/completion.py ./uq --all
       - name: talk to uq mcp, by hand and with the official client
         run: |
           python3 tests/mcp.py ./uq
@@ -112,6 +116,8 @@ jobs:
           python3 tests/fuzz.py ./uq.exe 20 "$SEED"
           python3 tests/fuzz_query.py ./uq.exe 20 "$SEED"
           python3 tests/fuzz_formats.py ./uq.exe 20 "$SEED"
+      - name: press tab in both powershells
+        run: python3 tests/completion.py ./uq.exe --all
       - name: it needs nothing that is not in windows
         run: |
           "$PROGRAMFILES/LLVM/bin/llvm-readobj" --coff-imports uq.exe | tee needs.txt

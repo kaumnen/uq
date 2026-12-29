@@ -1,0 +1,295 @@
+/// `uq completion SHELL` prints a script, the script asks `uq __complete` what can come next.
+namespace uq
+
+/// `shell` can only be written
+priv const FORMATS: [str; 17] = ["yaml", "json", "jsonc", "xml", "toml", "hcl", "ini", "nestedtext", "lua", "props", "csv", "tsv", "kyaml", "base64",
+    "base64url", "uri", "shell"]
+
+/// A flag as the help shows it.
+priv struct Flag {
+    /// 0 for none
+    priv short: u8 = 0
+    priv name: str
+    /// what comes after it, like `FILE` or `extract|process`
+    priv value: str = ""
+    /// `=false` when it is on without the flag
+    priv end: str = ""
+    priv about: str = ""
+}
+
+/// Everything below `Flags:` in the help.
+priv fn known_flags() -> Vec<Flag> {
+    let out: Vec<Flag> = []
+    let inside: bool = false
+    for line in HELP.lines() {
+        if line == "Flags:" { inside = true; continue }
+        if !inside { continue }
+        if line == "" { break }
+        let s: str = line.trim().clone()
+        if !s.starts_with("-") {
+            let last: Flag = out.pop() ?? { continue }
+            last.about = if last.about == "" { s } else { "${last.about} $s" }
+            out.push(last)
+            continue
+        }
+        let gap: u64 = s.find("  ") ?? s.len()
+        let f: Flag = Flag { name: "", about: s[gap..s.len()].trim().clone() }
+        let from: u64 = if s.byte(1) == '-' { 2 } else { f.short = s.byte(1); 6 }
+        let head: str = s[from..gap].clone()
+        let space: u64 = head.find(" ") ?? head.len()
+        if space < head.len() { f.value = head[space + 1..head.len()].clone() }
+        let name: str = head[0..space].clone()
+        if name.ends_with("[=false]") { name = name[0..name.len() - 8].clone() }
+        if name.ends_with("=false") { f.end = "=false"; name = name[0..name.len() - 6].clone() }
+        f.name = name
+        out.push(f)
+    }
+    out
+}
+
+/// The start of what the help says, the rest is too long for a list.
+priv fn short_about(about: str) -> str {
+    let end: u64 = std.num.min(about.find(", ") ?? about.len(), about.find(": ") ?? about.len())
+    about[0..end].clone()
+}
+
+priv struct Offer {
+    priv out: str = ""
+    /// what else fits: `files`, `dirs` or `none`
+    priv kind: str = "none"
+}
+
+priv fn Offer.add(mut o: Offer, word: str, about: str) { o.out.push("$word\t$about\n") }
+
+/// What can be the value of a flag, `before` is what the word already has in front of it.
+priv fn Offer.values(mut o: Offer, f: Flag, before: str) {
+    match f.value {
+        "" => { o.add("${before}true", ""); o.add("${before}false", "") }
+        "FILE" => { o.kind = "files" }
+        "FORMAT" => for name in FORMATS { if name != "shell" || f.name == "output-format" { o.add("$before$name", "") } }
+        _ => if f.value.contains("|") { for name in f.value.split("|") { o.add("$before$name", "") } }
+    }
+}
+
+priv fn Offer.long_flags(mut o: Offer, flags: Vec<Flag>) {
+    for f in flags { o.add("--${f.name}${f.end}", short_about(f.about)) }
+}
+
+@derive(Copy)
+priv enum Found { Nothing, Whole, Value { flag: u64, at: u64 } }
+
+/// Looks at `-abc`, `-ovalue`, `-o=value`, `--flag` and `--flag=value`. `at` is where the value starts.
+priv fn find_value(flags: Vec<Flag>, word: str) -> Found {
+    if word.starts_with("--") {
+        let eq: u64 = word.find("=") ?? word.len()
+        for i in 0..flags.len() {
+            if flags[i].name != word[2..eq] { continue }
+            if eq < word.len() { return .Value { flag: i, at: eq + 1 } }
+            return if flags[i].value == "" { .Whole } else { .Value { flag: i, at: eq } }
+        }
+        return .Nothing
+    }
+    for at in 1..word.len() {
+        let i: u64 = 0
+        while i < flags.len() && flags[i].short != word.byte(at) { i += 1 }
+        if i == flags.len() { return .Nothing }
+        if at + 1 < word.len() && word.byte(at + 1) == '=' { return .Value { flag: i, at: at + 2 } }
+        if flags[i].value != "" { return .Value { flag: i, at: at + 1 } }
+    }
+    .Whole
+}
+
+/// bash gives `--flag`, `=` and `value` as three words. The last word has a `=` in front, so that it is never empty.
+priv fn join_words(args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let glue: bool = false
+    for i in 0..args.len() {
+        let word: str = args[i].clone()
+        if i + 1 == args.len() && word.starts_with("=") { word = word[1..word.len()].clone() }
+        let flag: bool = out.len() > 0 && out[out.len() - 1].starts_with("-") && !out[out.len() - 1].contains("=")
+        if glue || (word == "=" && flag) {
+            glue = word == "=" && !glue
+            let last: str = out.pop() ?? ""
+            out.push("$last$word")
+        } else { out.push(word.clone()) }
+    }
+    out
+}
+
+/// A line for each word that can be at the cursor, with a tab and what it does, then `:files`, `:dirs` or `:none`.
+/// The shell picks those that fit what is there already.
+pub fn complete(args: Vec<str>) -> str {
+    let words: Vec<str> = join_words(args)
+    let word: str = words.pop() ?? ""
+    let o: Offer = Offer {}
+    if words.len() > 0 && words[0] == "mcp" { o.mcp(words, word) }
+    else if words.len() > 0 && words[0] == "completion" {
+        if words.len() == 1 { for shell in ["bash", "zsh", "fish", "powershell"] { o.add(shell, "") } }
+    } else { o.usual(words, word) }
+    "${o.out}:${o.kind}\n"
+}
+
+priv fn Offer.mcp(mut o: Offer, words: Vec<str>, word: str) {
+    if words[words.len() - 1] == "--root" || word.starts_with("--root=") { o.kind = "dirs"; return }
+    o.add("--root", "the folder tools can use")
+    o.add("--read-only", "without the tool that changes files")
+    o.add("--help", "")
+}
+
+priv fn Offer.usual(mut o: Offer, words: Vec<str>, word: str) {
+    let flags: Vec<Flag> = known_flags()
+    let first: bool = true
+    let only_files: bool = false
+    let waits: Option<u64> = .None
+    for w in words {
+        if waits is .Some(_) { waits = .None; continue }
+        if only_files || !w.starts_with("-") || w == "-" { first = false; continue }
+        if w == "--" { only_files = true; continue }
+        if find_value(flags, w) is .Value { flag, at } { if at == w.len() && !w.ends_with("=") { waits = .Some(flag) } }
+    }
+    if waits is .Some(i) { return o.values(flags[i], "") }
+    if only_files || !word.starts_with("-") {
+        o.kind = "files"
+        if first && !only_files {
+            o.add("eval-all", "read all files, then run the expression once")
+            if words.len() > 0 { return }
+            if HELP.contains("uq mcp") { o.add("mcp", "let AI agents use uq") }
+            o.add("completion", "print a script that completes with tab")
+        }
+        return
+    }
+    if word == "-" { for f in flags { if f.short != 0 { o.add(word_of(f.short), short_about(f.about)) } } }
+    if word == "-" || (word.starts_with("--") && !word.contains("=")) { return o.long_flags(flags) }
+    match find_value(flags, word) {
+        .Nothing => {}
+        .Whole => o.add(word, "")
+        .Value { flag, at } => if at == word.len() && !word.ends_with("=") { o.add(word, "") } else { o.values(flags[flag], word[0..at]) }
+    }
+}
+
+/// `-x`
+priv fn word_of(short: u8) -> str { "-${part([short], 0, 1)}" }
+
+pub fn completion_script(args: Vec<str>) -> str fails { Bad } {
+    match if args.len() == 1 { args[0].clone() } else { "" } {
+        "bash" => BASH.clone()
+        "zsh" => ZSH.clone()
+        "fish" => FISH.clone()
+        "powershell" | "pwsh" => POWERSHELL.clone()
+        _ => fail Bad { msg: "uq completion needs the name of a shell: bash, zsh, fish or powershell" }
+    }
+}
+
+/// Works from bash 3.2 on, that is what macOS has. It has no `compopt`.
+priv const BASH: str = r#"# tab completion for uq, put this in ~/.bashrc:
+#   eval "$(uq completion bash)"
+
+_uq() {
+    local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]} kind=:none cut= line
+    COMPREPLY=()
+    # bash only completes what is after the =
+    if [[ $COMP_WORDBREAKS == *=* && ($cur == -*=* || $cur == = || $prev == =) ]]; then cut=1; fi
+    while IFS= read -r line; do
+        if [[ $line == :* ]]; then kind=$line; continue; fi
+        line=${line%%$'\t'*}
+        if [[ $cut && $line == -*=* ]]; then
+            line=${line#*=}
+            if [[ $cur != = && $line != "${cur#-*=}"* ]]; then continue; fi
+        elif [[ $line != "$cur"* ]]; then
+            continue
+        fi
+        COMPREPLY+=("$line")
+    done < <(command uq __complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" "=$cur" 2>/dev/null)
+    case $kind in
+        :files)
+            # without a match bash completes files by itself
+            if [[ ${#COMPREPLY[@]} -gt 0 ]]; then
+                while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -f -- "$cur")
+                compopt -o filenames 2>/dev/null
+            fi ;;
+        :dirs) compopt +o default -o dirnames 2>/dev/null ;;
+        *) compopt +o default 2>/dev/null ;;
+    esac
+    return 0
+}
+complete -o default -F _uq uq
+"#
+
+priv const ZSH: str = r#"#compdef uq
+# tab completion for uq, put this in ~/.zshrc below compinit:
+#   eval "$(uq completion zsh)"
+compdef _uq uq
+
+_uq() {
+    local -a lines items
+    local line about kind ret=1
+    lines=("${(@f)$(command uq __complete "${(@)words[2,CURRENT-1]}" "=$PREFIX" 2>/dev/null)}")
+    kind=$lines[-1]
+    lines[-1]=()
+    if [[ $PREFIX == -*=* ]]; then
+        compset -P 1 '*='
+        lines=("${(@)lines#*=}")
+    fi
+    for line in $lines; do
+        about=${${line#*$'\t'}//\\/\\\\}
+        items+=("${${line%%$'\t'*}//:/\\:}${about:+:$about}")
+    done
+    if (( $#items )); then _describe -t uq uq items && ret=0; fi
+    case $kind in
+        :files) _files && ret=0 ;;
+        :dirs) _path_files -/ && ret=0 ;;
+    esac
+    return ret
+}
+
+# zsh runs the whole file the first time when it is in a folder of $fpath
+if [[ $funcstack[1] == _uq ]]; then _uq "$@"; fi
+"#
+
+priv const FISH: str = r#"# tab completion for uq, save it once:
+#   uq completion fish > ~/.config/fish/completions/uq.fish
+
+function __uq_complete
+    set -l words (commandline -opc)
+    set -l word (commandline -ct)
+    set -l lines (command uq __complete $words[2..] "=$word" 2>/dev/null)
+    set -l flag (string match -r -- '^-[^=]*=' "$word")
+    set -l value (string replace -r -- '^-[^=]*=' '' "$word")
+    string match -v -- ':*' $lines
+    switch "$lines[-1]"
+        case ':files'
+            for path in (__fish_complete_path "$value")
+                echo -- "$flag$path"
+            end
+        case ':dirs'
+            for path in (__fish_complete_directories "$value" '')
+                echo -- "$flag$path"
+            end
+    end
+end
+complete -c uq -f -a '(__uq_complete)'
+"#
+
+/// Windows PowerShell 5 leaves out empty arguments.
+priv const POWERSHELL: str = r#"# tab completion for uq, put this in the file $PROFILE:
+#   uq completion powershell | Out-String | Invoke-Expression
+
+Register-ArgumentCompleter -Native -CommandName uq -ScriptBlock {
+    param($word, $ast, $cursor)
+    $words = @($ast.CommandElements | Select-Object -Skip 1 | Where-Object { $_.Extent.EndOffset -lt $cursor } | ForEach-Object { "$_" })
+    $lines = @(uq __complete @words "=$word" 2>$null)
+    foreach ($line in $lines) {
+        $text, $about = $line -split "`t", 2
+        if ($text.StartsWith(':') -or -not $text.StartsWith("$word")) { continue }
+        if (-not $about) { $about = $text }
+        [System.Management.Automation.CompletionResult]::new($text, $text, 'ParameterValue', $about)
+    }
+    if ($lines.Count -gt 0 -and $lines[-1] -ne ':none') {
+        $flag = if ("$word" -match '^-[^=]*=') { $Matches[0] } else { '' }
+        foreach ($file in [System.Management.Automation.CompletionCompleters]::CompleteFilename("$word".Substring($flag.Length))) {
+            if ($lines[-1] -eq ':dirs' -and $file.ResultType -ne 'ProviderContainer') { continue }
+            [System.Management.Automation.CompletionResult]::new($flag + $file.CompletionText, $file.ListItemText, $file.ResultType, $file.ToolTip)
+        }
+    }
+}
+"#
