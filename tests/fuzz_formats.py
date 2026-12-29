@@ -157,6 +157,13 @@ def ini_alike(want, got):
     return re.sub(r'[\s"`]', "", want) == re.sub(r'[\s"`]', "", got)
 
 
+def xml_alike(want, got, doc):
+    """Of several comments behind an element with others in it yq only has the last one, uq all"""
+    def bare(s):
+        return re.sub(r"\s|<!--.*?-->|(?<!\S)#[^\n]*", "", re.sub(r"\x1b\[[\d;]*m", "", s), flags=re.S)
+    return bool(re.search(r"-->\s*<!--", doc)) and bare(want) == bare(got)
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -200,7 +207,7 @@ def main():
             return has_key_twice(os.path.abspath(sys.argv[1]), doc, source)
 
         check = hcl_alike if source == "hcl" else toml_alike if "toml" in (source, target) else alike
-        return check(want, got, about, doc) or target == "ini" and ini_alike(want, got) \
+        return check(want, got, about, doc) or source == "xml" and xml_alike(want, got, doc) or target == "ini" and ini_alike(want, got) \
             or target == "lua" and (lua_alike(want, got) or lua_alike(NOTE.sub("", want), NOTE.sub("", got)) and twice()) or "sort_keys" in about and twice()
 
     compare(sys.argv[1], job, seconds, seed, on_purpose,

@@ -46,6 +46,7 @@ test "many names in one element" {
 test "comments of xml in yaml" {
     assert yaml_of("<!-- 1 --><a><!-- 2 --><b><!-- 3 -->x<!-- 4 --></b><!-- 5 --></a><!-- 6 -->")
         == "# 1\na:\n  # 2\n  # 3\n  b: x # 4\n  # 5\n# 6\n"
+    assert yaml_of("<a><b><c>x</c></b><!-- 1 --><!-- 2 --></a><!-- 3 -->") == "a:\n  b:\n    c: x\n  # 1   2\n# 3\n"
 }
 
 test "entities, CDATA and line breaks" {

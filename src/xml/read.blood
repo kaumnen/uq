@@ -348,9 +348,7 @@ priv fn Reader.add_foot(mut r: Reader, src: [u8], elem: u32, text: uq.yaml.Text,
     let k: u32 = r.elems[elem].last_group
     let to: u32 = if k == 0 { elem } else { r.groups[k].last }
     if k != 0 && r.elems[r.groups[k].first].group != 0 {
-        // joined with the foot of the element, not with its own
-        let old: uq.yaml.Text = r.notes[r.elems[elem].notes].foot
-        r.groups[k].foot = join(src, mut t, old, text, " ")
+        r.groups[k].foot = join(src, mut t, r.groups[k].foot, text, " ")
         return
     }
     let n: u64 = r.notes_of(to)
