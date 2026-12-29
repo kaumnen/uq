@@ -2,7 +2,7 @@
 """Run uq and the real yq on random expressions until they differ: fuzz_query.py BINARY [SECONDS] [SEED] [OP_FILTER]
 
 OP_FILTER is a comma list like map,|=,style=,index. Every expression then has at least one of them."""
-import collections, json, os, random, re, shlex, sys, time
+import collections, functools, json, os, random, re, shlex, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import fetch
 from run import HERE, UNSUPPORTED, argv, execute, verdict
@@ -863,6 +863,15 @@ def recorded(case):
     return {"flags": " ".join(case.flags), "expr": render(case.tree), "doc": case.doc, "doc2": case.doc2, "env": ENV}
 
 
+@functools.cache
+def zones():
+    """yq has no time zones on Windows, it gets those of Go"""
+    if os.name != "nt":
+        return {}
+    root = subprocess.run(["go", "env", "GOROOT"], capture_output=True, text=True, check=True).stdout.strip()
+    return {"ZONEINFO": os.path.join(root, "lib", "time", "zoneinfo.zip")}
+
+
 def documents(yq, pool):
     """pairs of a text and its documents as python values"""
     with open(os.path.join(HERE, "cases.jsonl"), encoding="utf-8") as f:
@@ -944,7 +953,7 @@ def check(yq, uq, case, timeout=TIMEOUT):
     got = execute(uq, row, HERE, timeout)
     if got[0] == UNSUPPORTED:
         return "unsupported", None, got
-    want = execute(yq, row, HERE, TIMEOUT)
+    want = execute(yq, {**row, "env": {**ENV, **zones()}}, HERE, TIMEOUT)
     if want[0] not in (0, 1) and got[0] in (0, 1, want[0]):
         return "skipped", want, got
     kind = verdict({**row, "exit": want[0], "stdout": want[1]}, *got[:2])

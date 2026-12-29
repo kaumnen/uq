@@ -104,6 +104,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: look for newer time zones
+        run: python3 tests/zones.py --new || echo "::warning::the time zones in uq are old, see tests/zones.py"
       - name: checksums, formula and scoop manifest
         run: |
           release/licenses.sh > dist/LICENSES.txt

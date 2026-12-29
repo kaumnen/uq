@@ -1,0 +1,607 @@
+/// Time zones from the tz database 2026f, which is in the public domain. Printed by tests/zones.py, not for editing.
+namespace uq
+
+/// A line for each zone: its name, the rule for the time after the last change, then what it can be, `=` before the seconds
+/// east of UTC or `*` in summer. Or `name=other`.
+/// Last are the changes, in numbers like those in `RE_SETS`: 4 times the hours since the one before, plus 2 when the seconds
+/// after the full hour follow, plus 1 when the index of what it is now follows. Without that it is what it was before the last one.
+priv const ZONE_TABLE: str = """
+    Africa/Abidjan GMT0 LMT=-968,GMT=0 `f^v3eN1
+    Africa/Accra GMT0 LMT=-52,+0020*1200,GMT=0,+0030=1800,+0030*1800 `qaz3q12^^h41co3]h2ayF{j;]h2avF{j;]h2avF{j;]h2avF{j;]h2ayF{j;]h2avF{j;]h2avF{j;]h2avF{j;]h2ayF{j;]h2avF{j;]h2avF{j;]h2avF{j;]h2ayF{j;]h2avF{j;]h2avF{j;]h2avF{j;]h2ayF{j;]h2avF{j;]h2avF{j;]h2avF{j;]h2ah;{{F]h2ae;{{F]h2zn33{xb4eu1jf|44{j;eu1avF{j;eu1ayF{j;eu1avF{j;eu1avF{j;eu1avF{j;eu1
+    Africa/Addis_Ababa EAT-3 LMT=9288,ADMT=9320,EAT=10800 td`i2el11`o|c2ek12
+    Africa/Algiers CET-1 LMT=732,PMT=561,WEST*3600,WET=0,CEST*7200,CET=3600 |dv_3qv21`fiE|{23^fq52]d:]g@]lB]h>]vC]s=]kD]i<]qG]g=]f9]]mCai6fc95zmi44ypAam@uq?^ca13ax{9yts7^_p82]k>a]]6zt?5bk>4a_Avib13b_A2atAz^A5
+    Africa/Asmara EAT-3 LMT=9332,AMT=9332,ADMT=9320,EAT=10800 td`i2yj11`xiEyj12`ton1ek13
+    Africa/Asmera EAT-3 LMT=8836,+0230=9000,EAT=10800,+0245=9900 tq`r3iz11`ooEeu12]xp1`hl7eu13`_|5aL2
+    Africa/Bamako GMT0 LMT=-1920,GMT=0,-01=-3600 `f^v3]y11^qsG2a^bL
+    Africa/Bangui WAT-1 LMT=4460,WAT=3600 xe^v3qr21
+    Africa/Banjul GMT0 LMT=-3996,BMT=-3996,-01=-3600,GMT=0 df^v3i<1`ptFi<2^qk93
+    Africa/Bissau GMT0 LMT=-3740,-01=-3600,GMT=0 bf^v31^fj`22
+    Africa/Blantyre CAT-2 LMT=8400,ZMT=8470,ZMT=8460,CAT=7200 tbou3]h21`ma3we22`vu;af23
+    Africa/Brazzaville WAT-1 LMT=3668,WAT=3600 xe^v3ik31
+    Africa/Bujumbura CAT-2 LMT=7048,CAT=7200 x_m^3u41
+    Africa/Cairo EET-2EEST,M4.5.5/0,M10.5.4/24 LMT=7509,EEST*10800,EET=7200 t^]j3xc32biog11yf7aiByj>alByoCaq>y^Dae>y^Dao?yqBamg<yl=ayCyg>eyCae>y^Dae>y{Cae>y{Cae>y{Cae>y^Dae>y{Cae>y{Cah>yxCah>y{Cah>yxCah>yxCah>yxCah>y{Cah>yxCah>yxCah>yxCah>y{Cah>yxCah>yxCah>yxCah>y{Cah>yxCah>ywKai6ypJap7y{Cah>yxCah>yxCah>yxCah>y{Cah>ygDay=yxCah>yxCah>y{Cah>yxCah>yxCah>uoCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyu=ahDyk<arEyv;agFya;aqGyq9aw2y{1a^y3yz3af3yd5a]c9
+    Africa/Casablanca <+00>0 LMT=-1820,+01*3600,+00=0,+01=3600,+00*0 `n|w3yu12^asK1yh6ac9yca6acy4y`=qeuAic;akc7yk6a]v1yp8apIy^>a_Gy|5bf]63ylz1bn|G1yp8apIyo7awGyb9agFya;ipI]s7]z2]x3]sC]o6]c3]g7]k>]k8]f3]|7]k>]d7]f3]c9]k>]o6]f3]m:]v=]e5]{3]b;]v=]p4]f3^l<3^tA4]f3]nM]{3]nM]f3]nM]{3]nM]f3]cN]f3]nM]{3]nM]f3z^A2
+    Africa/Ceuta CET-1CEST,M3.5.0,M10.5.0/3 LMT=-1276,WET=0,WEST*3600,CET=3600,CEST*7200 ^sej31zynB2yj>acz5a^@ylq1au?ysAaj@]iB]j@mphf1ic;akc7yk6a]v1yp8apIy^>a_Gy|5bf]63bub24]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Africa/Conakry GMT0 LMT=-3292,GMT=0,-01=-3600 `f^v3yc31^qsG2a]rK
+    Africa/Dakar GMT0 LMT=-4184,-01=-3600,GMT=0 df^v3eB1^elO2
+    Africa/Dar_es_Salaam EAT-3 LMT=9428,EAT=10800,+0245=9900 tyhj4yg11^`cB2_dz=aL
+    Africa/Djibouti EAT-3 LMT=10356,EAT=10800 t]mu3y=1
+    Africa/Douala WAT-1 LMT=2328,WAT=3600 |e^v3ud11
+    Africa/El_Aaiun <+00>0 LMT=-3168,-01=-3600,+01*3600,+00=0,+00*0,+01=3600 `rom4]`31bydj13zo12yp8apIy^>a_Gy|5agzOyp8apIyo7awGyb9agFya;ipI]s7]z2]x3]sC]o6]c3]g7]k>]k8]f3]|7]k>]d7]f3]c9]k>]o6]f3]m:]v=]e5]{3]b;]v=]p4]f3^l<5^tA4]f3]nM]{3]nM]f3]nM]{3]nM]f3]cN]f3]nM]{3]nM]f3z^A3
+    Africa/Freetown GMT0 LMT=-3180,FMT=-3180,-0040*-2400,-01=-3600,GMT=0 `b{u2i`31`js^1i`33b|uD2{g;]h2ah>{xC]h2ah>{xC]h2ah>{{C]h2ah>{xC]h2ah>{xC]h2ah>{oI]h2aq8{;]h2bej24
+    Africa/Gaborone CAT-2 LMT=6220,SAST=5400,CAT=7200,CAST*10800 xyay2qN1`ujCeu12fqih13y^A
+    Africa/Harare CAT-2 LMT=7452,CAT=7200 tqol3qe31
+    Africa/Johannesburg SAST-2 LMT=6720,SAST=5400,SAST*10800,SAST=7200 x_u`3]?1`ow;eu13fmgg12y^Aa_Ay^A
+    Africa/Juba CAT-2 LMT=7588,CAST*10800,CAT=7200,EAT=10800 tyhj4ia32bt_g11yq?alByt?aoByt?aiByw?afByz?acBy]@a`Byc@azAyf@alByt?aiByw?afBy]@a`By`@a]Byc@azAyf@alByw?afByz?r]e?3ismF
+    Africa/Kampala EAT-3 LMT=7780,EAT=10800,+0230=9000,+0245=9900 tcsg4i{21^lp12`geCeu13`eq9aL1
+    Africa/Khartoum CAT-2 LMT=7808,CAST*10800,CAT=7200,EAT=10800 tyhj4mz22bt_g11yq?alByt?aoByt?aiByw?afByz?acBy]@a`Byc@azAyf@alByt?aiByw?afBy]@a`By`@a]Byc@azAyf@alByw?afByz?r]e?3ig^C
+    Africa/Kigali CAT-2 LMT=7216,CAT=7200 t]`o4]m31
+    Africa/Kinshasa WAT-1 LMT=3672,WAT=3600 x^zf3ek31
+    Africa/Lagos WAT-1 LMT=815,GMT=0,+0030=1800,WAT=3600 |p_o3^t21auc3|jy5^t22`|^6eu13
+    Africa/Libreville WAT-1 LMT=2268,WAT=3600 |e^v3qf11
+    Africa/Lome GMT0 LMT=292,GMT=0 |wsa3id31
+    Africa/Luanda WAT-1 LMT=3176,LMT=3124,WAT=3600 |mq`3e=1^uiE2
+    Africa/Lubumbashi CAT-2 LMT=6592,WAT=3600,CAT=7200 x^zf3]C1b{]H2
+    Africa/Lusaka CAT-2 LMT=6788,CAT=7200 xqol3y<1
+    Africa/Malabo WAT-1 LMT=2108,GMT=0,WAT=3600 |e^v3qk11b]pt12
+    Africa/Maputo CAT-2 LMT=7818,CAT=7200 tpwr3cz21
+    Africa/Maseru SAST-2 LMT=6600,SAST=7200,SAST*10800 xqol3uB1fqih12y^A
+    Africa/Mbabane SAST-2 LMT=7464,SAST=7200 tqol3ee31
+    Africa/Mogadishu EAT-3 LMT=10888,EAT=10800,+0230=9000 pgpb3uj31boud12_hwKeu1
+    Africa/Monrovia GMT0 LMT=-2588,MMT=-2588,MMT=-2670,GMT=0 `b{u2ym21`iud1ym22`xnu1kp23
+    Africa/Nairobi=Africa/Asmera
+    Africa/Ndjamena WAT-1 LMT=3612,WAT=3600,WAST*7200 xe^v3am31b_ne22yr=
+    Africa/Niamey WAT-1 LMT=508,-01=-3600,GMT=0,WAT=3600 |e^v3q]31fqsG2z|qK3
+    Africa/Nouakchott GMT0 LMT=-3828,GMT=0,-01=-3600 df^v3a71zpsG2aaqL
+    Africa/Ouagadougou GMT0 LMT=-364,GMT=0 `f^v3i;1
+    Africa/Porto-Novo WAT-1 LMT=628,GMT=0,WAT=3600 |e^v3yy21bqsG2
+    Africa/Sao_Tome GMT0 LMT=1616,LMT=-2205,GMT=0,WAT=3600 |o_x2]{11bs{M2btjn33]d_1
+    Africa/Timbuktu=Africa/Abidjan
+    Africa/Tripoli EET-2 LMT=3164,CEST*7200,CET=3600,EET=7200 |cp^4q=2fh]_11qi7iry1qx7atx1ys8buc33yopHbk81yaAa_AyaAabAyaAanAyr@ahAy^Aay@yaAabAyaAa_AyaAbbD3ykx6bkA1zaA3fab@2^^=1^sC3
+    Africa/Tunis CET-1 LMT=2444,PMT=561,CEST*7200,CET=3600 |ceu2aa11`gzO|{23za_N2]hD]f9]at1ak>egF]v=yu1aHyb?a_AqpAim@qq?atw^1]v=]nD]h>]^h:]y:]_A]_A]nD]e>]jp?ae>ap@]hD]v=]hD]k>]sC
+    Africa/Windhoek CAT-2 LMT=4104,+0130=5400,SAST=7200,SAST*10800,WAT*3600,CAT=7200 x_u`3u]31`ow;eu12fmgg13y^Azifo15^|e44ir?yrCak>ygDav=ygDak>yrCak>yrCak>yrCak>yrCak>ygDav=ygDak>yrCak>yrCak>yrCak>yrCak>ygDak>yrCak>yrCak>yrCak>yrCak>ygDav=ygDak>yrCak>yrCak>yrCak>
+    America/Adak HST10HDT,M3.2.0,M11.1.0 LMT=44002,LMT=-42398,NST=-39600,NWT*-36000,NPT*-36000,BST=-39600,BDT*-36000,AHST=-36000,HDT*-32400,HST=-36000 `vtf2nw11|ja`1kt22v_ii13fdu34rh42zc]G5f|c26y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@zsA7vy29fb>8y^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Anchorage AKST9AKDT,M3.2.0,M11.1.0 LMT=50424,LMT=-35976,AST=-36000,AWT*-32400,APT*-32400,AHST=-36000,AHDT*-32400,YST=-32400,AKDT*-28800,AKST=-32400 `vtf2nw11tja`1ul32z_ii13jdu34nh42zc]G5f|c26y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@zsA7vy29fb>8y^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Anguilla AST4 LMT=-15136,AST=-14400 p]dv3]G1
+    America/Antigua AST4 LMT=-14832,EST=-18000,AST=-14400 p]dv3m=1bunf12
+    America/Araguaina <-03>3 LMT=-11568,-02*-7200,-03=-10800 lwbx3]H2jz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;ae_6ya;agFyk<auEyr=a]Eyk<a]Eyu=a]Eyk<agFyv;afHyw9ajh:ya;
+    America/Argentina/Buenos_Aires <-03>3 LMT=-14028,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 llrc3ya31d`fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEyk<arEyk<arEy`=b`^73]e>^{h84yc7ahDyu=
+    America/Argentina/Catamarca <-03>3 LMT=-15788,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3ih11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEzk<2erEvk<5arEy`=b`^73]e>^jn42av1ztu34yc7
+    America/Argentina/ComodRivadavia=America/Argentina/Catamarca
+    America/Argentina/Cordoba <-03>3 LMT=-15408,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3mO1``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEzk<2erEvk<5arEy`=b`^73]e>^{h84yc7ahDyu=
+    America/Argentina/Jujuy <-03>3 LMT=-15672,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3ud11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ez`=2fgF3y`=b^C4vu=5arEy`=b`^73]e>^{h84yc7
+    America/Argentina/La_Rioja <-03>3 LMT=-16044,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3ip11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEze<2ff65zn?4yk<arEy`=b`^73]e>^jn42av1ztu34yc7
+    America/Argentina/Mendoza <-03>3 LMT=-16516,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3a_21``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ez`=2f`E3yw<aiEyz<brE4v`=5b`^73]e>^om42aw;znl34yc7
+    America/Argentina/Rio_Gallegos <-03>3 LMT=-16612,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3ab21``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEyk<arEyk<arEy`=b`^73]e>^jn42av1ztu34yc7
+    America/Argentina/Salta <-03>3 LMT=-15700,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3qe11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEzk<2erEvk<5arEy`=b`^73]e>^{h84yc7
+    America/Argentina/San_Juan <-03>3 LMT=-16444,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3y|11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEze<2ff65zn?4yk<arEy`=b`^73]e>^gn42ab5zkr34yc7
+    America/Argentina/San_Luis <-03>3 LMT=-15924,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3ql11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ez^>2fbD3yw<bq85znz83]e>^gn42ab5zkr34z^23bm42ahDyu=bhD5
+    America/Argentina/Tucuman <-03>3 LMT=-15652,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3ad11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEzk<2erEvk<5arEy`=b`^73]e>^jn42aa1ziv34yc7ahDyu=
+    America/Argentina/Ushuaia <-03>3 LMT=-16392,CMT=-15408,-04=-14400,-03*-10800,-02*-7200,-03=-10800 plrc3e{11``fKmO2^kg;3yg;alByz<a|Fyd;a|Fyd;a|Fyd;a|Fyg;a|Fyd;a|Fyd;a|Fyd;a|Fyg;ak;ys]1ak;yiz1a^7yhn2a_Dy_cBa^7yc7aiEyw<aiEyw<aiEyw?a_AysAa_Ay^Ab_A5zep44yb9amp?yv8a]Ey`=arEyk<arEyk<arEy`=b`^73]e>^dn42a|1ztu34yc7
+    America/Aruba AST4 LMT=-16824,-0430=-16200,AST=-14400 pdbv3uh21`|ou1eu12
+    America/Asuncion <-03>3 LMT=-13840,AMT=-13840,-04=-14400,-03=-10800,-03*-10800 l`m^3]|21`esi1]|22bbxh13yep1bip14yd>a_Dya>a_Dya>a_Dy^AabAyaAabAy^AabAy^AabAy^AabAyaAabAy^AabAy^AabAy^AabAyaAabAy^AaaCy_?abAy^AaqAyu=akDyo@aeAy{=aeDyx=ahDyd>anDy`=a]Eyu=ahDyj>asCyj>asCyj>ahDy^Aav=ygDak>yrCaiByu=ahDyu=ahDyu=a]Ey`=a]Ey`=a]Eyi@aj@ysAaj@ysAa_Ayt?aiByt?aiByt?aiByi@atAyi@atAyi@aiByt?aiByt?aiByi@atAyi@atAyi@atAyi@aiBzJ3
+    America/Atikokan EST5 LMT=-21988,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000 xfxc3a<2fbzH1yhBytkGfsk13zdu34^h45
+    America/Atka=America/Adak
+    America/Bahia <-03>3 LMT=-9244,-02*-7200,-03=-10800 hwbx3y|12nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;aqGya;a|Fyl:afHyb9afHyv;agFyv;agFya;agFyk<auEyr=a]Eyk<a]Eyu=a]Eyk<agFyv;afHyw9aqe9yk<
+    America/Bahia_Banderas CST6 LMT=-25260,MST=-25200,CST=-21600,MDT*-21600,CDT*-18000 zut`41^cw52ynr3bo?3yj>bbA2ymu:jntv13y]Ca`?y]Ca`?y]Ca`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Cb`?4vrC2ak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrC
+    America/Barbados AST4 LMT=-14309,ADT*-10800,AST=-14400,-0330*-12600 llru3rj32fev]11ao<yxFaw;zjD3ah>^n^`11yl:aiByt?aiByt?a^Cyv>
+    America/Belem <-03>3 LMT=-11636,-02*-7200,-03=-10800 lwbx3aJ2jz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9
+    America/Belize CST6 LMT=-21168,-0530*-19800,CST=-21600,CWT*-18000,CPT*-18000,CDT*-18000 twfv3]`32b^|61{v;eu1agF{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1agF{v;eu1agF{k<eu1arE{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1agF{v;eu1agF{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1agF{v;eu1agF{v;eu1agF{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1agF{v;eu1agF{k<eu1bl<3bdh34vn;2bsz11{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1agF{v;eu1agF{k<eu1arE{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1agF{v;eu1agF{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1agF{v;eu1agF{v;eu1agF{k<eu1arE{k<eu1arE{k<eu1agF{v;eu1bad65yb6acl9yd5
+    America/Blanc-Sablon AST4 LMT=-13708,ADT*-10800,AST=-14400,AWT*-10800,APT*-10800 lp_x2yw22jxra11yhBbkzH3beu34vg42
+    America/Boa_Vista <-04>4 LMT=-14560,-03*-10800,-04=-14400 pwbx3]52jz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9a]l<yu=a]EyD
+    America/Bogota <-05>5 LMT=-17776,BMT=-17776,-04*-14400,-05=-18000 phfx2mf31`^x]1mf33btxo22ygJ
+    America/Boise MST7MDT,M3.2.0,M11.1.0 LMT=-27889,PDT*-25200,PST=-28800,MWT*-21600,MPT*-21600,MST=-25200,MDT*-21600 nn{w22vpua11yrCak>yrCbjv35zy^D3vdu34bh45b{_G6y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aac9yzHab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Buenos_Aires=America/Argentina/Buenos_Aires
+    America/Cambridge_Bay MST7MDT,M3.2.0,M11.1.0 -00=0,MWT*-21600,MPT*-21600,MST=-25200,MDT*-21600,CDT*-18000,CST=-21600,EST=-18000 ^dp^43b_rG1vdu32bh43bdkL4y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?zrC6^k>5zrC7vD6nv=4zrC3a`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Campo_Grande <-04>4 LMT=-13108,-03*-10800,-04=-14400 lwbx3ae22nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;aqGya;a|Fyl:afHyb9afHyv;agFyv;agFya;agFyk<auEyr=a]Eyk<a]Eyu=a]Eyk<agFyv;afHyw9a|Fya;alHyf:agFyv;afHyl:arEyv;a|Fya;a|Fyv;agFyv;agFyk<agFya;a|Fya;a|Fyv;agFyv;agFyv;agFyv;afHyw9
+    America/Cancun EST5 LMT=-20824,CST=-21600,EST=-18000,CDT*-18000,EDT*-14400 vut`41f|b]22q^`1j{b>3y]Ca`?z]C2^`?4za;3by71a`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Cbc92
+    America/Caracas <-04>4 LMT=-16064,CMT=-16060,-0430=-16200,-04=-14400 p`m^3]q11`arGyp12`|ou1eu13ic{j1]k|8
+    America/Catamarca=America/Argentina/Catamarca
+    America/Cayenne <-03>3 LMT=-12560,-04=-14400,-03=-10800 l^mu3]t11bccy12
+    America/Cayman EST5 LMT=-19532,KMT=-18430,EST=-18000 t`m^3yl11``qGk=2
+    America/Chicago CST6CDT,M3.2.0,M11.1.0 LMT=-21036,CDT*-18000,CST=-21600,EST=-18000,CWT*-18000,CPT*-18000 fn{w22vpua11yrCak>yrCarEy`=av=ygDa_Ayu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>bk>3yeHb`?1yj>asCyj>ahDyu=ahDyj>asCyj>bo<4zdu35^h42bsC1yj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Chihuahua CST6 LMT=-25460,MST=-25200,CST=-21600,MDT*-21600,CDT*-18000 zut`41^cw52ynr3bo?3yj>bbA2b_ma24y]Ca`?y]Cf`?3z]C1a`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>zrC2
+    America/Ciudad_Juarez MST7MDT,M3.2.0,M11.1.0 LMT=-25556,MST=-25200,CST=-21600,MDT*-21600,CDT*-18000 zut`41^cw52ynr3bo?3yj>bbA2b_ma24y]Ca`?y]Cf`?3z]C1a`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Caa=yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;zqE2vy21
+    America/Coral_Harbour EST5 LMT=-19088,CMT=-19176,EST=-18000 t`m^3]_11`toCua12
+    America/Cordoba=America/Argentina/Cordoba
+    America/Costa_Rica CST6 LMT=-20173,SJMT=-20173,CDT*-18000,CST=-21600 t`m^3z`21`uc^1z`23bxb{12yb9a{Hyb9aai;ye?axByg5
+    America/Coyhaique <-03>3 LMT=-17296,SMT=-16965,-05=-18000,-04=-14400,-04*-14400,-03*-10800,-03=-10800 p`m^3mw21`pjEbm22aqz6|_h2bm23]oK`ut8bm24^|C2ah>yxCah>yxCah>yxCah>y{Cbh>3ytj:at5zoh44^bD2^v43^q{F5yu=agFyv;aiByj>asCyj>ahDyu=a^Cy_?ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyu=ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyu=ahDy^Aa_Ayj>asCyj>ahDyu=atAyi@ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>aiBysAatAyj>ahDyu=ahDyu=ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>asCyi@atAyrCax9ypGaw;yfFal<yqEal<ytv1an8yoIan8yoIan8yfFak>yrCak>yrCak>yrCa`?y]Cak>ygDak>z_B6
+    America/Creston MST7 LMT=-27964,MST=-25200,PST=-28800 |p_x2is21^h^`12a`v1
+    America/Cuiaba <-04>4 LMT=-13460,-03*-10800,-04=-14400 lwbx3ap22nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;aqGya;a|Fyl:afHyb9afHyv;agFyv;agFya;agFyk<auEyr=a]Eyk<a]Eyu=a]Eyk<agFyv;afHyw9apw1yf:agFyv;afHyl:arEyv;a|Fya;a|Fyv;agFyv;agFyk<agFya;a|Fya;a|Fyv;agFyv;agFyv;agFyv;afHyw9
+    America/Curacao AST4 LMT=-16547,-0430=-16200,AST=-14400 pdbv3``21`|ou1eu12
+    America/Danmarkshavn GMT0 LMT=-4480,-03=-10800,-02*-7200,GMT=0 dxzz3mK1nzaa22mi@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_Aff93
+    America/Dawson MST7 LMT=-33460,YDT*-28800,YST=-32400,YWT*-28800,YPT*-28800,YDDT*-25200,PST=-28800,PDT*-25200,MST=-25200 dbyi3a^12fgyB1yhBasCq|>juwG3ndu34jh42z]{D5]tA^rn86bl{67y^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;rfF8
+    America/Dawson_Creek MST7 LMT=-28856,PDT*-25200,PST=-28800,PWT*-25200,PPT*-25200,MST=-25200 `q_x2u12fxra11yhBbkzH3rdu34fh42bwr11yj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyu=ahDy^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Azj;5
+    America/Denver MST7MDT,M3.2.0,M11.1.0 LMT=-25196,MDT*-21600,MST=-25200,MWT*-21600,MPT*-21600 jn{w22vpua11yrCak>yrCak>ygDav=yd5bmbF3vdu34bh42b^{D1ysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Detroit EST5EDT,M3.2.0,M11.1.0 LMT=-19931,CST=-21600,EST=-18000,EWT*-14400,EPT*-14400,EDT*-14400 trnn3hy11j{_;2zqpL3^eu34zg42b{t25yj>{u]Dy1ax<a_Ay^Aadw4y^Aao6ynKa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Dominica AST4 LMT=-14736,AST=-14400 p^mu3i<1
+    America/Edmonton CST6 LMT=-27232,MDT*-21600,MST=-25200,MWT*-21600,MPT*-21600,CST=-21600 |rgp3m|12fvj<1yhBau?y`4agOysAaj@yj>ahDyu=ahDyj>bvqC3vdu34bh42bwr11yj>a|fJy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;zfF5
+    America/Eirunepe <-05>5 LMT=-16768,-04*-14400,-05=-18000,-04=-14400 pwbx3]g22nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9az_6yv;b_h?3ycu5
+    America/El_Salvador CST6 LMT=-21408,CDT*-18000,CST=-21600 tnr_4mg32bi|c21yu=ahDyu=
+    America/Ensenada PST8PDT,M3.2.0,M11.1.0 LMT=-28084,MST=-25200,PST=-28800,PDT*-25200,PWT*-25200,PPT*-25200 zut`41^ka22aur3ynr3bx<3y^Abvf;4zfn35^r82bun23ypJaei1yr=ihDyj>asCyj>]sC]k>]sC]k>]sC]k>]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]_A]_A]_A]_A]_A]_A]tA]j@]tAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Czh62
+    America/Fort_Nelson MST7 LMT=-29447,PDT*-25200,PST=-28800,PWT*-25200,PPT*-25200,MST=-25200 `q_x2dD2fxra11yhBbkzH3rdu34fh42bwr11yj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyu=ahDy^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFbw;5
+    America/Fort_Wayne EST5EDT,M3.2.0,M11.1.0 LMT=-20678,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000,EDT*-14400 fn{w22vpua11yrCak>yrCaobGyb9bo<3zdu34^h42bsC1yj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>bsC5ygp2asCzru;6y^Aa_Ay^Aajzb1yrCal<
+    America/Fortaleza <-03>3 LMT=-9240,-02*-7200,-03=-10800 hwbx3u|12nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;a`g:yu=a]Eyf1al^1yv;
+    America/Glace_Bay AST4ADT,M3.2.0,M11.1.0 LMT=-14388,ADT*-10800,AST=-14400,AWT*-10800,APT*-10800 liwk3am32j_{@1yhBbkzH3beu34vg42bd`81yj>aoyCy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Godthab <-02>2<-01>,M3.5.0/-1,M10.5.0/0 LMT=-12416,-03=-10800,-02*-7200,-02=-7200 lxzz3mo11fzaa22mi@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD^v=3^hD3
+    America/Goose_Bay AST4ADT,M3.2.0,M11.1.0 LMT=-14500,NST=-12652,NDT*-9052,NST=-12600,NDT*-9000,NPT*-9000,NWT*-9000,ADT*-10800,AST=-14400,ADDT*-7200 pp_x2a31dxra1yv12{hByv1|foAyv13`ec1eu14{u=eu1chDeu1{u=eu1chDeu1{u=eu1c]Eeu1{`=eu1c]Eeu1{u=eu1chDeu1{u=eu1dhDeu16ntl35tg4eu13d]Eeu14{u=eu1chDeu1{u=eu1chDeu1{u=eu1chDeu1{u=eu1c]Eeu1{u=eu1c^Ceu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1chDeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1dr<eu18bu37ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^A{_?y1{]Cy1d`?y19wrCy1hk>y17{rCy1ck>y1{rCy1c`?y1{]Cy1c`?y1{]Cy1c`?y1{rCy1ck>y1{rCy1ck>y1{rCy1c`?y1{]Cy1c`?y1{]Cy1c`?y1{]Cy1c`?y1{rCy1ck>y1{rCy1ck>y1{rCy1c`?y1{]Cy1c`?y1{]Cy1c`?y1{rCy1ck>y1{rCy1ck>y1{rCy1cl<y1{fFy1cw;y1{fFy1cw;y1{fFy1cl<y1{fFy1cw;y1zwE7
+    America/Grand_Turk EST5EDT,M3.2.0,M11.1.0 LMT=-17072,KMT=-18430,EST=-18000,EDT*-14400,AST=-14400 p`m^3mp21d`qGk=2fj{d23y^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFbw;4^^d33
+    America/Grenada AST4 LMT=-14820,AST=-14400 p^mu3a=1
+    America/Guadeloupe AST4 LMT=-14768,AST=-14400 pyju3m;1
+    America/Guatemala CST6 LMT=-21724,CDT*-18000,CST=-21600 xue]4y32^a]x11ym8ady9yp;av]8yt?alr?yj>
+    America/Guayaquil <-05>5 LMT=-19160,QMT=-18840,-04*-14400,-05=-18000 t`m^3ea11`wxh1eJ3^yd_22yk6
+    America/Guyana <-04>4 LMT=-13959,-04=-14400,-0345=-13500,-03=-10800 l{ou3t_31bqw32|xq]2iq23blwA1
+    America/Halifax AST4ADT,M3.2.0,M11.1.0 LMT=-15264,ADT*-10800,AST=-14400,AWT*-10800,APT*-10800 piwk3]K2^ju>1yaAimq1yhBylq1yl:akGyj;adFy|;avFyg;avFyn<aoEyx=aoEyd;aoEyx=aoEya;a|Fyr:akGyy;adFyc=aeDyx=aeDym>aoEya;afHyd;a|Fyw9aoEyx=aeDyx=ayFyd;azDyx=aeDyx=jl<3beu34vg42bsC1yj>asCyj>asCyj>asCyj>als1yj>asCyj>asCyj>asCyj>als1yj>asCyj>asCyj>asCyj>apu2y^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Havana CST5CDT,M3.2.0/0,M11.1.0/1 LMT=-19768,HMT=-19776,CDT*-14400,CST=-18000 t`m^3et11p`^c1mt13n^`32yj;atk<ym8apIyb9apIym8axz2ym8apIym8a]_Dyg;apFyv;aqAym>ahDyu=arEy^Aa_Ay^Aa_AysAa_Ay_?a^Cyb?a{Bye?axBy^Aa_AysAaj@ysAatAyj>a`?yrCak>yrCasCyj>asCyj>asCyj>asCy_?a^Cy_?ak>yrCak>yrCa`?y]Ca`?y]Caj@yhBaj@]tA]j@]tA]j@]tA]j@]tA]j@]tA]_A]_A]_A]tA]u?]sC]k>]hD]k>]sC]k>]sC]`?]^C]`?]^C]k>]pu2]l<]rE]a=]]E]l<]rE]a=]rE]a=]gF]a=]hD]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]`v1
+    America/Hermosillo MST7 LMT=-26632,MST=-25200,CST=-21600,MDT*-21600 zut`41^cw52ynr3bo?3yj>bbA2ymu:jntv13y]Ca`?y]Ca`?y]C
+    America/Indiana/Indianapolis=America/Fort_Wayne
+    America/Indiana/Knox CST6CDT,M3.2.0,M11.1.0 LMT=-20790,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42bwr11yj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCysAa_Ay^Aa_Ayj>asCyj>asCy^Aa_AysAa_Ay^Ab_A5ybp1b`u31y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?z]C5]bk?^sC2al<
+    America/Indiana/Marengo EST5EDT,M3.2.0,M11.1.0 LMT=-20723,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000,EDT*-14400 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42b|{51yj>a{t2yj>asCyj>ahDyj>asCyj>asCyj>asCyj>asCyj>bhD5zqn86y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Abo61]oK^b;6y{Faao]1yrCal<
+    America/Indiana/Petersburg EST5EDT,M3.2.0,M11.1.0 LMT=-20947,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42z`e:1av=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDy^Aa_Ay^Aa_Ay^Aa_Ay^Ab_A5ywp1b_A1y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@zsA5]djN^sC2al<zfF5
+    America/Indiana/Tell_City CST6CDT,M3.2.0,M11.1.0 LMT=-20823,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000,EDT*-14400 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42z`e:1av=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDy^Aa_Ay^Aa_Ay^Ab_A5y_u3b_A1y^Ab_A6v^A5a_Ay^Abjzb11^sC2al<
+    America/Indiana/Vevay EST5EDT,M3.2.0,M11.1.0 LMT=-20416,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000,EDT*-14400 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42bhb95zw^@6y^Aa_Ay^Aa_AysAa_Ay^Aamu`1yrCal<
+    America/Indiana/Vincennes EST5EDT,M3.2.0,M11.1.0 LMT=-21007,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000,EDT*-14400 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42bsC1yj>a`^7yj>asCyj>ygDav=ahDyj>asCyj>asCyj>asCyj>asCysAa_Ayu=ahDy^Aa_Ay^Ab_A5zeh56y^Aa_Ay^Abjzb11^sC2al<zfF5
+    America/Indiana/Winamac EST5EDT,M3.2.0,M11.1.0 LMT=-20785,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000,EDT*-14400 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42bsC1yj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCysAa_Ay^Aa_Ayj>asCyj>asCyj>asCyj>bhD5zqn86y^Aa_Ay^Abjzb11^sC2bl<6
+    America/Indianapolis=America/Fort_Wayne
+    America/Inuvik CST6 -00=0,PDT*-25200,PST=-28800,MST=-25200,MDT*-21600,CST=-21600 ^fza52fwrD1y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Ab_A4v^A3a_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;zfF5
+    America/Iqaluit EST5EDT,M3.2.0,M11.1.0 -00=0,EPT*-14400,EST=-18000,EDT*-14400,EWT*-14400,CST=-21600,CDT*-18000 ^luv44z^e31zg42bdkL3y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?zrC5fk>6zrC2^k>3yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Jamaica EST5 LMT=-18430,KMT=-18430,EST=-18000,EDT*-14400 t`m^3k=1``qGk=2fqe_23ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysA
+    America/Jujuy=America/Argentina/Jujuy
+    America/Juneau AKST9AKDT,M3.2.0,M11.1.0 LMT=54139,LMT=-32261,PST=-28800,PWT*-25200,PPT*-25200,PDT*-25200,YDT*-28800,YST=-32400,AKDT*-28800,AKST=-32400 `vtf2nw11pja`1bi32v_ii13rdu34fh42bcdI5y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Ab_A6]_A^_A5y^Aa_AysAaj@zsA7^z29fb>8y^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Kentucky/Louisville EST5EDT,M3.2.0,M11.1.0 LMT=-20582,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000,EDT*-14400 fn{w22vpua11yrCak>yrCaxp1ym;a{]Eyj>bo<3zdu34^h42|rCy11af3ayb4yu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Azx75^rd76y^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Abo61]oK^b;6y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Kentucky/Monticello EST5EDT,M3.2.0,M11.1.0 LMT=-20364,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EDT*-14400,EST=-18000 fn{w22vpua11yrCak>yrCbgxG3zdu34^h42b_bH1y^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>zrC6^k>5yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Knox_IN=America/Indiana/Knox
+    America/Kralendijk AST4 LMT=-15865,AST=-14400,APT*-10800,AWT*-10800 `iih3vj11nr`k13jlm32vg41
+    America/La_Paz <-04>4 LMT=-16356,CMT=-16356,BST*-12756,-04=-14400 p`m^3az11`tsi1az12|v>az13
+    America/Lima <-05>5 LMT=-18492,LMT=-18516,-04*-14400,-05=-18000 t`m^3i?1`wxCa@3^tlO2yj8ap@y^Aa_Ay^Aaj|m1yj8avIyj8ag{2yj8an]4yj8
+    America/Los_Angeles PST8PDT,M3.2.0,M11.1.0 LMT=-28378,PDT*-25200,PST=-28800,PWT*-25200,PPT*-25200 nn{w22vpua11yrCak>yrCbgxG3rdu34fh42d]q2y11ykK]ij1]v=]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]_A]_A]_A]_A]_A]_A]tA]j@]tAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Louisville=America/Kentucky/Louisville
+    America/Lower_Princes=America/Kralendijk
+    America/Maceio <-03>3 LMT=-8572,-02*-7200,-03=-10800 hwbx3yg12nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;ae_6ya;asy3yu=a]Eyf1al^1yv;
+    America/Managua CST6 LMT=-20708,MMT=-20712,CST=-21600,EST=-18000,CDT*-18000 t`m^3qq21`vol1uq22bmof13ylz1bvh44ye9axHye9rpg<3i]Iaf9y{e4bdx84yi@isCuj>
+    America/Manaus <-04>4 LMT=-14404,-03*-10800,-04=-14400 pwbx342jz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9az_6yv;
+    America/Marigot=America/Kralendijk
+    America/Martinique AST4 LMT=-14660,FFMT=-14660,AST=-14400,ADT*-10800 p`m^3a81`dwFa82^kuf23yi@
+    America/Matamoros CST6CDT,M3.2.0,M11.1.0 LMT=-23400,CST=-21600,CDT*-18000 vut`41fryc22yrCaq{7y]Ca`?y]Ca`?y]Ca`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Czh61
+    America/Mazatlan MST7 LMT=-25540,MST=-25200,CST=-21600,MDT*-21600 zut`41^cw52ynr3bo?3yj>bbA2ymu:jntv13y]Ca`?y]Ca`?y]Ca`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrC
+    America/Mendoza=America/Argentina/Mendoza
+    America/Menominee CST6CDT,M3.2.0,M11.1.0 LMT=-21027,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000 dhzy2p{22zvv_11yrCak>yrCbgxG3zdu34^h42bsC1yj>a^{DysAbgr25zaf41^_A2ao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Merida CST6 LMT=-21508,CST=-21600,EST=-18000,CDT*-18000 vut`41f|b]22yaMbxh>3y]Ca`?y]Ca`?y]Ca`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrC
+    America/Metlakatla AKST9AKDT,M3.2.0,M11.1.0 LMT=54822,LMT=-31578,PST=-28800,PWT*-25200,PPT*-25200,PDT*-25200,AKST=-32400,AKDT*-28800 `vtf2nw11pja`1ws22v_ii13rdu34fh42bcdI5y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAb{d_16bl<7yfFaw;yfFaw;zfF2^d76
+    America/Mexico_City CST6 LMT=-23796,MST=-25200,CST=-21600,MDT*-21600,CDT*-18000,CWT*-18000 zut`41^cw52ynr3bo?3yj>bbA2zkg74y`=a|n1yo:bty25yw<b`c64yt?imym1y]Ca`?y]Ca`?y]Ca`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrC
+    America/Miquelon <-03>3<-02>,M3.2.0,M11.1.0 LMT=-13480,AST=-14400,-03=-10800,-02*-7200 lnku3up21bosf22bcj73y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Moncton AST4ADT,M3.2.0,M11.1.0 LMT=-15548,EST=-18000,ADT*-10800,AST=-14400,AWT*-10800,APT*-10800 pk]x2y`11b{vC3b_{@2yhB]tq?ym8apIym8apIym8apIym8apIym8apIym8axHya;ajFys;a`Eyr=fr<4beu35vg43bsC2yj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCy^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aacp1y^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]C{_?y1{rCy1ck>y1{rCy1ck>y1{rCy1c`?y1{]Cy1c`?y1{]Cy1c`?y1{]Cy1c`?y1{rCy1ck>y1{rCy1ck>y1{rCy1c`?y1{]Cy1c`?y1{]Cy1c`?y1{rCy1ck>y1{rCy1ck>y1{rCy1b]63
+    America/Monterrey CST6 LMT=-24076,MST=-25200,CST=-21600,MDT*-21600,CDT*-18000 vut`41bcw52ynr3bo?3yj>bbA2buzx14yrCaq{7y]Ca`?y]Ca`?y]Ca`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrC
+    America/Montevideo <-03>3 LMT=-13491,MMT=-13491,-04=-14400,-0330=-12600,-03*-10800,-03=-10800,-0230*-9000,-02*-7200,-0130*-5400 ljdr3`q21`bt<`q22b]r34zaA3_bAeu1]_A_bAeu1]_A_m`8eu1]k>_sCeu1]k>_sCeu1]k>_sCeu1]k>_hDeu1]v=_hDeu1]v=_tAeu1]_A_sCeu1]k>_q;eu1^yk16|j8eu15angA{i@eu1bz57yo4azj5yi@bgx26{pAeu1bwl17yr4ar|1yx7bcp18xd5eu16dj@eu15bm:7yb9a_x1yc7apIym8azJyc7ae5ybNadf8y`7azJyx7agFya;agFyk<agFyv;arEyk<ath<atAaiByj>a^Cy_?asCyj>asCyj>asCy_?a^Cy_?a^Cy_?asCyj>asCyj>asCyj>
+    America/Montreal EST5EDT,M3.2.0,M11.1.0 LMT=-19052,EDT*-14400,EST=-18000,EWT*-14400,EPT*-14400 tfxc3y]12fbzH1yhBwm>eu1]pCitAqu=irEym;apFyv;agFyv;arEy`=a]Ey`=a]Ey`=a]Eyu=ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>asCyj>ahDyu=ahD^az13^eu34zg42bsC1yj>asCyj>asCyj>asCygDak>yrCak>yj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCy^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Montserrat AST4 LMT=-14932,AST=-14400 p^mu3mB1
+    America/Nassau EST5EDT,M3.2.0,M11.1.0 LMT=-18570,EWT*-14400,EST=-18000,EPT*-14400,EDT*-14400 t]dv3wA2^{e]11yix2az2feB3r]62jdwC4y^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/New_York EST5EDT,M3.2.0,M11.1.0 LMT=-17762,EDT*-14400,EST=-18000,EWT*-14400,EPT*-14400 bn{w22vpua11yrCak>yrCak>ygDaj@yj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>bo<3^eu34zg42bsC1yj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Nipigon=America/Montreal
+    America/Nome AKST9AKDT,M3.2.0,M11.1.0 LMT=46702,LMT=-39698,NST=-39600,NWT*-36000,NPT*-36000,BST=-39600,BDT*-36000,YST=-32400,AKDT*-28800,AKST=-32400 `vtf2nw11|ja`1_32v_ii13fdu34rh42zc]G5f|c26y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@zsA7ry29fb>8y^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Noronha <-02>2 LMT=-7780,-01*-3600,-02=-7200 hwbx3aB2jz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;a`g:yu=a]EyDaa_1yv;
+    America/North_Dakota/Beulah CST6CDT,M3.2.0,M11.1.0 LMT=-24427,MDT*-21600,MST=-25200,MWT*-21600,MPT*-21600,CST=-21600 jn{w22vpua11yrCak>yrCbgxG3vdu34bh42b{_G1y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<zfF5
+    America/North_Dakota/Center CST6CDT,M3.2.0,M11.1.0 LMT=-24312,MDT*-21600,MST=-25200,MWT*-21600,MPT*-21600,CDT*-18000,CST=-21600 jn{w22vpua11yrCak>yrCbgxG3vdu34bh42b{_G1y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?z]C6^`?5yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/North_Dakota/New_Salem CST6CDT,M3.2.0,M11.1.0 LMT=-24339,MDT*-21600,MST=-25200,MWT*-21600,MPT*-21600,CDT*-18000,CST=-21600 jn{w22vpua11yrCak>yrCbgxG3vdu34bh42b{_G1y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?z]C6^`?5yrCak>yrCak>yrCal<
+    America/Nuuk=America/Godthab
+    America/Ojinaga CST6CDT,M3.2.0,M11.1.0 LMT=-25060,MST=-25200,CST=-21600,MDT*-21600,CDT*-18000 zut`41^cw52ynr3bo?3yj>bbA2b_ma24y]Ca`?y]Cf`?3z]C1a`?yrCak>yrCatAyu=atAy]Ca`?y]Ca`?yrCak>yrCak>yrCak>yrCa`?y]Ca`?y]Caa=yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;zqE2vy22
+    America/Panama=America/Coral_Harbour
+    America/Pangnirtung=America/Iqaluit
+    America/Paramaribo <-03>3 LMT=-13240,PMT=-13252,PMT=-13236,-0330=-12600,-03=-10800 l_|t3ei21`wrIqi22`_m;ai23`ltf1eu14
+    America/Phoenix MST7 LMT=-26898,MDT*-21600,MST=-25200,MWT*-21600 jn{w22vpua11yrCak>yrCbgxG3su]2y1cn8y1{aAy1j_bH1y^A
+    America/Port-au-Prince EST5EDT,M3.2.0,M11.1.0 LMT=-17360,PPMT=-17340,EDT*-14400,EST=-18000 p`m^3my21pr{Lyx23rqzc22yi@a_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Ae`?]sC]k>]sC]k>]sC]`?]^C]`?]^C]`?]sC]k>]sC]k>]sC]`?]^C]`?]^Cyp{7yrCak>yrCiut5yfFaw;yfFaw;yfFaw;yfFapk1
+    America/Port_of_Spain AST4 LMT=-14764,AST=-14400 p]dv3i;1
+    America/Porto_Acre <-05>5 LMT=-16272,-04*-14400,-05=-18000,-04=-14400 pwbx3mw12nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9bvvE3ycu5
+    America/Porto_Velho <-04>4 LMT=-15336,-03*-10800,-04=-14400 pwbx3eM2jz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9
+    America/Puerto_Rico=America/Kralendijk
+    America/Punta_Arenas <-03>3 LMT=-17020,SMT=-16965,-05=-18000,-04=-14400,-04*-14400,-03*-10800,-03=-10800 p`m^3yn21`pjEbm22aqz6|_h2bm23]oK`ut8bm24^|C2ah>yxCah>yxCah>yxCah>y{Cbh>3ytj:at5zoh44^bD2^v43^q{F5yu=agFyv;aiByj>asCyj>ahDyu=a^Cy_?ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyu=ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyu=ahDy^Aa_Ayj>asCyj>ahDyu=atAyi@ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>aiBysAatAyj>ahDyu=ahDyu=ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>asCyi@atAyrCax9ypGaw;yfFal<yqEal<ytv1an8zl:6
+    America/Rainy_River EST5 LMT=-23316,CDT*-18000,CST=-21600,CWT*-18000,CPT*-18000,EST=-18000 xtx{2qr12^avN1yu=iwr1yhBaexCyk<btr43zdu34^h42b]E1yj>aiByj>asCyj>asCyj>akDyd>avCyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyj>asCy^Aa_Ayj>apu2yu=apu2]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]j@]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]j@]tA]_A]_A]_A]_A]_A]_A]`?]^C]`?]sC]k>]sC]k>]sC]`?]^C]`?]^C]`?]sC]k>]sC]k>]sC]`?]^C]`?]^C]`?]^C]`?]sC]k>]sC]k>]sC]`?]^C]`?]^C]`?]sC]k>]sC]k>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;zfF5
+    America/Rankin_Inlet CST6CDT,M3.2.0,M11.1.0 -00=0,CDT*-18000,CST=-21600,EST=-18000 ^ecf52^xi@1y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>zrC3ak>zrC2a`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Recife <-03>3 LMT=-8376,-02*-7200,-03=-10800 hwbx3ua12nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;a`g:yu=a]EyDaa_1yv;
+    America/Regina CST6 LMT=-25116,MDT*-21600,MST=-25200,MWT*-21600,MPT*-21600,CST=-21600 xkeo3yj32j]m=1yhByig<yj>asCyj>asCyj>ahDyu=ahDyj>a|r2y^Aa_Ayi@atAy^AatAy^Aa_Ay^Aje;3vdu34bh42biB1y^AaiByj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>awr1y^Ab_A5
+    America/Resolute CST6CDT,M3.2.0,M11.1.0 -00=0,CDT*-18000,CST=-21600,EST=-18000 ^lc|42^qiJ1y^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>zrC3ak>zrC2a`?y]Ca`?y]Ca`?yrCak>yrCak>zrC3al<
+    America/Rio_Branco=America/Porto_Acre
+    America/Rosario=America/Argentina/Cordoba
+    America/Santa_Isabel=America/Ensenada
+    America/Santarem <-03>3 LMT=-13128,-03*-10800,-04=-14400,-03=-10800 lwbx3ue22nz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8azm;yu7amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9bvvE3
+    America/Santiago <-04>4<-03>,M9.1.6/24,M4.1.6/24 LMT=-16965,SMT=-16965,-05=-18000,-04=-14400,-04*-14400,-03*-10800 p`m^3bm21`pjEbm22aqz6|_h2bm23]oK`ut8bm24^|C2ah>yxCah>yxCah>yxCah>y{Cbh>3ytj:at5zhd45zc44bbD2^v43^q{F5yu=agFyv;aiByj>asCyj>ahDyu=a^Cy_?ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyu=ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyu=ahDy^Aa_Ayj>asCyj>ahDyu=atAyi@ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>aiBysAatAyj>ahDyu=ahDyu=ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>asCyi@atAyrCax9ypGaw;yfFal<yqEal<ytv1an8yoIan8yoIan8yfFak>yrCak>yrCak>yrCa`?y]C
+    America/Santo_Domingo AST4 LMT=-16776,SDMT=-16800,EDT*-14400,EST=-18000,-0430*-16200,AST=-14400 p`m^3eg21pwek1]h23rvz`12yg;b^x24{^;eu1a_G{a8eu1aqJ{r7eu1akJ{x7eu1aeJ{{7eu1bbJ5anwK]f3
+    America/Sao_Paulo <-03>3 LMT=-11188,-02*-7200,-03=-10800 lwbx3a<2jz|B1mz@ahAyx@auwA]u<]lEyg;ayFyj;ayFyj8ami;yb<amOyp5ayF]k8]|Fyd;a|Fyg;abzByk<a]Eyl:atGyw9aqGyw9afHya;aqGya;a|Fyl:afHyb9afHyv;agFyv;agFya;agFyk<auEyr=a]Eyk<a]Eyu=a]Eyk<agFyv;afHyw9a|Fya;alHyf:agFyv;afHyl:arEyv;a|Fya;a|Fyv;agFyv;agFyk<agFya;a|Fya;a|Fyv;agFyv;agFyv;agFyv;afHyw9
+    America/Scoresbysund <-02>2<-01>,M3.5.0/-1,M10.5.0/0 LMT=-5272,-02=-7200,-01*-3600,-01=-3600,+00*0 dxzz3eq11jzaa22]j@v^A4z^A3]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD^k>2
+    America/Shiprock=America/Denver
+    America/Sitka AKST9AKDT,M3.2.0,M11.1.0 LMT=53927,LMT=-32473,PST=-28800,PWT*-25200,PPT*-25200,PDT*-25200,YST=-32400,AKDT*-28800,AKST=-32400 `vtf2nw11tja`1f22r_ii13rdu34fh42bcdI5y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@zsA6^z28fb>7y^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/St_Barthelemy=America/Kralendijk
+    America/St_Johns NST3:30NDT,M3.2.0,M11.1.0 LMT=-12652,NDT*-9052,NST=-12652,NDT*-9000,NST=-12600,NPT*-9000,NWT*-9000,NDDT*-5400 lp_x2yv12h_p`1yv11{b?yv1cpCyv1{hByv1wyAyv1{e9yv1cuHyv1{^Ayv1c_Ayv1{^Ayv1ctAyv1{i@yv1ctAyv1{i@yv1ctAyv1{i@yv1ctAyv1{i@yv1ctAyv1{^Ayv1c_Ayv1{^Ayv1ctAyv1{i@yv1ctAyv1{i@yv1ctAyv1{i@yv1ctAyv1{i@yv1ctAyv1{^Ayv1ctAyv1{i@yv1ctAyv1{i@yv1he>yv14|k3eu13{i@eu1giBeu1{u=eu1chDeu1{u=eu1chDeu1{u=eu1c]Eeu1{`=eu1c]Eeu1{u=eu1chDeu1{u=eu1dhDeu16ntl35tg4eu14d]Eeu13{u=eu1chDeu1{u=eu1chDeu1{u=eu1chDeu1{u=eu1c]Eeu1{u=eu1c^Ceu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1chDeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{j>eu1csCeu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1cj@eu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1cj@eu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1cj@eu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1{_?aw1{]Caw1d`?aw17wrCaw1hk>aw13{rCaw1ck>aw1{rCaw1c`?aw1{]Caw1c`?aw1{]Caw1c`?aw1{rCaw1ck>aw1{rCaw1ck>aw1{rCaw1c`?aw1{]Caw1c`?aw1{]Caw1c`?aw1{]Caw1c`?aw1{rCaw1ck>aw1{rCaw1ck>aw1{rCaw1c`?aw1{]Caw1c`?aw1{]Caw1c`?aw1{rCaw1ck>aw1{rCaw1ck>aw1{rCaw1cl<aw1{fFaw1cw;aw1{fFaw1cw;aw1{fFaw1cl<aw1{fFaw1cw;aw1|wEeu13
+    America/St_Kitts AST4 LMT=-15052,AST=-14400 p]dv3iD1
+    America/St_Lucia AST4 LMT=-14640,CMT=-14640,AST=-14400 p`m^3m71`cnGm72
+    America/St_Thomas AST4 LMT=-15584,AST=-14400 p^mu3]b11
+    America/St_Vincent AST4 LMT=-14696,KMT=-14696,AST=-14400 p`m^3e91`cnGe92
+    America/Swift_Current CST6 LMT=-25880,MDT*-21600,MST=-25200,MWT*-21600,MPT*-21600,CST=-21600 |keo3eE2f]m=1yhBbkzH3vdu34bh42bsC1yt?aiByj>asCyj>asCyj>ay`8y^Aacp1y^Aa_Ayj>ahDyu=bzg;5
+    America/Tegucigalpa CST6 LMT=-20932,CDT*-18000,CST=-21600 t|z_4qx22b{sc21yu=ahDyu=a`xByp8
+    America/Thule AST4ADT,M3.2.0,M11.1.0 LMT=-16508,ADT*-10800,AST=-14400 pxzz3y^22f{yl21y^Aa_Ay^AatAyrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Thunder_Bay=America/Montreal
+    America/Tijuana=America/Ensenada
+    America/Toronto=America/Montreal
+    America/Tortola AST4 LMT=-15508,AST=-14400 p^mu3q_11
+    America/Vancouver MST7 LMT=-29548,PDT*-25200,PST=-28800,PWT*-25200,PPT*-25200,MST=-25200 `q_x2iG2fxra11yhBbkzH3rdu34fh42bsC1yj>asCyj>asCyj>asCyj>ahDyu=ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyj>asCyj>asCyj>asCyj>asCyj>ahDyu=ahDy^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;zfF5
+    America/Virgin=America/Kralendijk
+    America/Whitehorse MST7 LMT=-32412,YDT*-28800,YST=-32400,YWT*-28800,YPT*-28800,YDDT*-25200,PST=-28800,PDT*-25200,MST=-25200 dbyi3<2fgyB1yhBasCq|>juwG3ndu34jh42z]{D5]tA^b;6b|a?7y^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;yfFaw;yfFal<yfFaw;yfFaw;yfFaw;yfFaw;rfF8
+    America/Winnipeg=America/Rainy_River
+    America/Yakutat AKST9AKDT,M3.2.0,M11.1.0 LMT=52865,LMT=-33535,YST=-32400,YWT*-28800,YPT*-28800,YDT*-28800,AKDT*-28800,AKST=-32400 `vtf2nw11tja`1l`12v_ii13ndu34jh42bcdI5y^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAzy27fb>6y^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    America/Yellowknife=America/Edmonton
+    Antarctica/Casey <+08>-8 -00=0,+08=28800,+11=39600 ^b^s51fxqh12qz<iku1y{:yt|4ahl1isCm_?ixBqp>_sCy1q_?k^Cy1q_?k^Cy1]w>
+    Antarctica/Davis <+07>-7 -00=0,+07=25200,+05=18000 ^idf51a_h8ypn4j{nh12am=yxt1a|:
+    Antarctica/DumontDUrville <+10>-10 -00=0,+10=36000 ^vl{41uhi5eia5
+    Antarctica/Macquarie AEST-10AEDT,M10.1.0,M4.1.0/3 -00=0,AEST=36000,AEDT*39600 ^u]i31^b`B2]j@v_b20el]O^gyD2]_A]sC]l<]rE]l<]rE]a=]rE]b;]|F]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]k>]hD]v=]hD]w;]gF]w;]gF]w;]rE]v=]]E]v=]]E]a=]]E]a=]]E]k>]tA]j@]tA]j@]tA]j@]tA]j@]tA]_A]tA]j@]tA]j@]tA]j@]tA]j@]k>]sC]iB]j@]tA]j@]tA]j@]tA]j@]tA]_A]_A]j@]iB]_A]_A]_A]_Arng12
+    Antarctica/Mawson <+05>-5 -00=0,+06=21600,+05=18000 ^n`c51nlox12
+    Antarctica/McMurdo NZST-12NZDT,M9.5.0,M4.1.0/3 -00=0,NZDT*46800,NZST=43200 ^{`e52v^bD1]m:]|F]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]hD]`?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]iB]u?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]iB]u?]iB
+    Antarctica/Palmer <-03>3 -00=0,-04=-14400,-03*-10800,-02*-7200,-03=-10800 ^cun52jn51aiEyw<aiEyw?a_AysAa_Ay^Ab_A4zep43yb9b{n81bc?2yj>asCyj>ahDyu=ahDyu=ahDy^Aa_Ayj>asCyj>ahDyu=atAyi@ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>aiBysAatAyj>ahDyu=ahDyu=ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>asCyi@atAyrCax9ypGaw;yfFal<yqEal<ytv1an8zl:4
+    Antarctica/Rothera <-03>3 -00=0,-03=-10800 ^cm{51
+    Antarctica/South_Pole NZST-12NZDT,M9.5.0,M4.1.0/3 LMT=41944,NZST*45000,NZMT=41400,NZST*43200,NZDT*46800,NZST=43200 phxg2ed12hma|1eu11{a;eu1d]Eeu13]k>_sCeu1]k>_sCeu1]k>_sCeu1]`?_^Ceu1]`?_^Ceu1]^C_k>eu1]sC_k>eu1]sC_k>eu1]sC_k>eu1]sC_k>eu1]hD_v=eu1]hD_k>eu1v|p55flxN4]m:]|F]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]hD]`?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]iB]u?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]iB]u?]iB
+    Antarctica/Syowa <+03>-3 -00=0,+03=10800 ^yef51
+    Antarctica/Troll <+00>0<+02>-2,M3.5.0/1,M10.5.0/3 -00=0,+00=0 ^wry61
+    Antarctica/Vostok <+05>-5 -00=0,+07=25200,+05=18000 ^|cg51a`rc1ypIjibO2
+    Arctic/Longyearbyen CET-1CEST,M3.5.0,M10.5.0/3 LMT=3208,CEST*7200,CET=3600,CEMT*10800 |e|a3e<2zfsH1ah>elB]k>]sC]k>]q^G]pu2]v=]tA]_A]_A]_Azx43]n;bb52]v=]m@a|@ze33yo4bc92]iB]u?]tA]j@]uq]1]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Asia/Aden <+03>-3 LMT=10794,+03=10800 tms^561
+    Asia/Almaty <+05>-5 LMT=18468,+05=18000,+07*25200,+06=21600,+06*21600 hpdc4y^31b`o63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hDv{rD1
+    Asia/Amman <+03>-3 LMT=8624,EEST*10800,EET=7200,+03=10800 tyhj4]a22bxij11y{:ayCyg>ayCyg>a|CydAa|@yg>avCyg>ar{6yaAahAy^Aa_Ay^Aa_AysAa|Cya>a^Cy_?acBye?aiByi@a_Ay^Aa_Ayt?a^C]`?]^C]u?]iB]u?]iB]u?]wJ]|7]qA]bA]|@]bA]_A]_A]_A]sC]k>]^C]u?]_A]_A]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>y^x1ac9]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]b;^|F3
+    Asia/Anadyr <+12>-12 LMT=42596,+12=43200,+14*50400,+13=46800,+13*46800,+12*43200,+11=39600 podc4yB1^`o63zugs12yaAb_A4^bA1a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A6^m:1zn64]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC^k>5bhD6^v=1
+    Asia/Aqtau <+05>-5 LMT=12064,+04=14400,+05=18000,+06=21600,+06*21600,+05*18000 ppdc4]f21^`o62zzxs13z^A4^bA2a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A1^m:2zn64]_A]_A]_A]_A^_A1b_A5]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>^hD2
+    Asia/Aqtobe <+05>-5 LMT=13720,+04=14400,+05=18000,+06*21600,+06=21600,+05*18000 ppdc4eE1^`o62zugs13zaA4]_A^bA2a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A1^m:2zn63]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD
+    Asia/Ashgabat <+05>-5 LMT=14012,+04=14400,+06*21600,+05=18000,+05*18000 ppdc4a<1^`o63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3
+    Asia/Ashkhabad=Asia/Ashgabat
+    Asia/Atyrau <+05>-5 LMT=12464,+03=10800,+05=18000,+06=21600,+06*21600,+05*18000,+04=14400 ppdc4my11b`o62vzxs13z^A4^bA2a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A6^m:2zn64]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC^k>5bhD6]v=]hD]v=]hD]k>]sC]k>]sC]k>^hD2
+    Asia/Baghdad <+03>-3 LMT=10660,BMT=10656,+03=10800,+04*14400 t_m^3i41`s{Mm42^uwa23yg>a|@ydAabAyaAa_Aa|@]_A]_A]_A]_A]_A]_A]_A]_A]_A]tAebA]bA]bA]bA]_A]bA]_A]bA]_A]bA]bA]bA]_A]bA]_A]bA]_A]bA]bA]bA]_A]bA]_A]bA]_A]bA]bA]bA]_A]bA]_A]bA]_A]bA
+    Asia/Bahrain <+03>-3 LMT=12140,+0330=12600,+04=14400,+03=10800 p`ru4qc21`zp2eu12^^jN3
+    Asia/Baku <+04>-4 LMT=11964,+03=10800,+05*18000,+04=14400,+04*14400 ppdc4ai21bba`13zsuI2yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1]_A^_A3f`u32]sCyj>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]sC
+    Asia/Bangkok <+07>-7 LMT=24124,BMT=24124,+07=25200 dpvs2q^11`a_h1q^12
+    Asia/Barnaul <+07>-7 LMT=20100,+06=21600,+08*28800,+07=25200,+07*25200 han^4yk11^oe;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_Ary54nb;1]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=3ysw3aom1
+    Asia/Beirut EET-2EEST,M3.5.0/0,M10.5.0/0 LMT=8520,EEST*10800,EET=7200 tpvs2ed22bu^h11yuCa]?yaAag@yhBaiByu=ah|`1yg>ayCyg>ayCyg>a|Cyg>ayCyg>adl;yk9ayCyg>ayCyg>ayCyg>a|Cyg>ayCyg>avCyg>ae|5yt?alByt?alByt?alByt?alEyw<agCyy>alByt?alByt?aoByp>aj@y^Aa_Ay^Aa_Ay^AatAy^Aa_Ay^Aa_Ay^Aa_A
+    Asia/Bishkek <+06>-6 LMT=17904,+05=18000,+07*25200,+06=21600,+06*21600 lpdc4]31^`o63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4^h>1y_Eyt?aiByt?aiByt?aiByt?aiByi@k_Aeu1{rCeu1ck>eu1{rCeu1ck>eu1{gDeu1cv=eu1{gDeu1cv=eu1{gDeu1ck>eu1{rCeu1ck>eu1{rCeu1ck>eu1{gDeu1cv=eu1rz<3
+    Asia/Brunei <+08>-8 LMT=27580,+0730=27000,+08=28800 `dce4ac11`cg7eu12
+    Asia/Calcutta IST-5:30 LMT=21208,HMT=21200,MMT=19270,IST=19800,+0630*23400 h^mx1e<1`cp@m<2`qmc1we23``ec1eu14{bEeu1cd:eu1{xg3eu1
+    Asia/Chita <+09>-9 LMT=27232,+08=28800,+10*36000,+09=32400,+09*32400,+10=36000 `pn^4]n11^`e;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=5zsw31fom13
+    Asia/Choibalsan <+08>-8 LMT=25652,+07=25200,+09*32400,+08=28800 `mbo3i_31bvlj23zpp52yaAabAy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^AatAy^Aa_Ay^Aa_Ay^Aimu2yj>a_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAat_9q^Ai_Aq^A
+    Asia/Chongqing CST-8 LMT=29143,CDT*32400,CST=28800 |qej3vb32bynC1y]@at`Fyn<ah>ytEak8yvw3azGy]=aiBytBa_Ayg>ayCym2ismd1yk<asCyj>ahDyu=ahDyj>asCyj>asCyj>
+    Asia/Chungking=Asia/Chongqing
+    Asia/Colombo <+0530>-5:30 LMT=19164,MMT=19172,+0530=19800,+06*21600,+0630*23400,+0630=23400,+06=21600 hpvs2ai21`ewKyh22``nc1eu13^jF4d|g3eu12|xas1eu15^k>6`ca:eu12
+    Asia/Dacca <+06>-6 LMT=21700,HMT=21200,+0630=23400,+0530=19800,+06=21600,+07*25200 d_m^3ij31dyht1m<2|bEeu13cd:eu1|xs9eu14^nuz15]fB
+    Asia/Damascus <+03>-3 LMT=8712,EEST*10800,EET=7200,+03=10800 tcp^4e^22ja:1yt?aiByt?aiByt?aiByi@aief1ym>ayCyd>a_Dyg>ayCyd>agCy|>ayCyg>a|Cyg>ayCyg>ayCyg>ayCyg>a|Cyg>ayCyg>ayCyg>ayCyg>a|Cyg>ayCym;asFym;apz4yi@azAyi@abl1y]Faj=yxFau<ynEab>ydAa_Ay^AyaAyaAawAyl@am@yaAaqAyaAa_AyaAabAyaAa|@ydAay@ygAa_AyaAabAyaAa_AyaAa_AyaAa_AyaAabAyaAa_AyaAa_Ayf@atAygDak>yuCas=ygDak>yrCak>yrCak>yrCak>yrCak>ygDav=ygDav=ygDak>yrCak>yrCak>yrCak>ygDav=ygDav=zgD3
+    Asia/Dhaka=Asia/Dacca
+    Asia/Dili <+09>-9 LMT=30140,+08=28800,+09=32400 ^e^v31zbe]12]xoa1ar_J
+    Asia/Dubai <+04>-4 LMT=13272,+04=14400 pcp^4e`11
+    Asia/Dushanbe <+05>-5 LMT=16512,+05=18000,+07*25200,+06=21600,+06*21600 lpdc4mk11^`o63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4bc?1
+    Asia/Famagusta EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=8148,EEST*10800,EET=7200,+03=10800 tdp`4yo22byav11y^AaeDy{=ag@yi@atAyaAa|@y^AatAyi@a_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^AatAy^Aa_Ay^Aa_AisC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>nk?3n]d12
+    Asia/Gaza EET-2EEST,M3.4.4/50,M10.4.4/50 LMT=8272,EEST*10800,EET=7200,IDT*10800,IST=7200 t^]j3]l22jekg11]k;]j4]{_2]b>]_D]e>]_D]o?]rB]o?]rBuee;yl=ayCyg>eyCae>y^Dae>y{Cae>y{Cae>y{Cae>y^Dae>y{Cae>y{Cah>yxCve34bto73yb9atAyk<are5]{3]sy3]m:]rEy`=afHyl:aqDya>asCyu=agFyv;a^Cyj>asCy_?asCy_?amCyp>amCy{=abDyp>be;2^z81]u?]iB]u?]iB]u?]sCy^AatAy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_A]u?]iBaa@yu@yf@azAal?ykByj>asC]`?_aCy1yw<cxEy1yj;asF]j@]tAy^Aa_AyrCan>]pCan>ygDav=ygDav=ygD]h>yuCak>]sC]k>]eD]|=aeDa_Ay^Aaj@ysAau?yhBak>yrCak>ygDav=ygDav=ygDak>yrCak>yrCak>ygDav=ygDav=ygDav=ygDak>y]Ca`?yhBau?y^Aa_Ayi@atAy_?ap4yDak>yu=a{3y{1ak>y`=a{3yp2ak>yv;ap4ye3ak>ya;a{3yd5av=yl:a{3yy5av=yb9ap4yn6ak>yx7a{3yx7ak>yn6ap4ym8ak>yy5a{3yl:av=yd5a{3ya;av=yz3ap4yv;ak>yp2a{3y`=ak>yf1ap4yu=ak>yDap4yj>aiByi@a_Ay^Aau?yhBa`?y]Cak>yrCak>ygDav=ygDav=ygDav=ygDak>yrCak>yrCak>ygDav=ygDav=yrCa`?yhBau?ysAaj@yi@atAyt?a{3yDav=y_?a{3yf1av=yu=ap4y{1ak>yk<a{3ye3ak>ya;ap4yz3ak>yl:ap4yd5av=yw9a{3yn6av=ym8ap4yc7ak>yc7a{3ym8ak>yn6a{3yb9ak>yd5ap4yw9ak>yo4a{3yv;av=ye3ap4yk<av=yp2ap4y`=ak>yf1a{3yj>
+    Asia/Harbin=Asia/Chongqing
+    Asia/Hebron EET-2EEST,M3.4.4/50,M10.4.4/50 LMT=8423,EEST*10800,EET=7200,IDT*10800,IST=7200 t^]j3fg22jekg11]k;]j4]{_2]b>]_D]e>]_D]o?]rB]o?]rBuee;yl=ayCyg>eyCae>y^Dae>y{Cae>y{Cae>y{Cae>y^Dae>y{Cae>y{Cah>yxCve34bto73yb9atAyk<are5]{3]sy3]m:]rEy`=afHyl:aqDya>asCyu=agFyv;a^Cyj>asCy_?asCy_?amCyp>amCy{=abDyp>be;2^z81]u?]iB]u?]iB]u?]sCy^AatAy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_A]u?]iBaa@yu@yf@azAal?ykBys>ajC]`?]^Cyz<cxEy1yj;at2yy2a_A]j@]tAy^Aa_AyrCan>]pCan>ygDav=ygDav=ygD]h>yuCak>]sC]k>]eD]|=aeDa_Ay^Aaj@ysAau?yhBak>yrCak>ygDav=ygDav=ygDak>yrCak>yrCak>ygDav=ygDav=ygDav=ygDak>y]Ca`?yhBau?y^Aa_Ayi@atAy_?ap4yDak>yu=a{3y{1ak>y`=a{3yp2ak>yv;ap4ye3ak>ya;a{3yd5av=yl:a{3yy5av=yb9ap4yn6ak>yx7a{3yx7ak>yn6ap4ym8ak>yy5a{3yl:av=yd5a{3ya;av=yz3ap4yv;ak>yp2a{3y`=ak>yf1ap4yu=ak>yDap4yj>aiByi@a_Ay^Aau?yhBa`?y]Cak>yrCak>ygDav=ygDav=ygDav=ygDak>yrCak>yrCak>ygDav=ygDav=yrCa`?yhBau?ysAaj@yi@atAyt?a{3yDav=y_?a{3yf1av=yu=ap4y{1ak>yk<a{3ye3ak>ya;ap4yz3ak>yl:ap4yd5av=yw9a{3yn6av=ym8ap4yc7ak>yc7a{3ym8ak>yn6a{3yb9ak>yd5ap4yw9ak>yo4a{3yv;av=ye3ap4yk<av=yp2ap4y`=ak>yf1a{3yj>
+    Asia/Ho_Chi_Minh <+07>-7 LMT=25590,PLMT=25590,+07=25200,+08=28800,+09=32400 `wap3ga31`lb5ga32^my^13zhh24^^@2f]s13]lw8ycw4]{m@
+    Asia/Hong_Kong HKT-8 LMT=27402,HKT=28800,HKST*32400,HKWT*30600,JST=32400 bthn31f`cd12^a:3p{7eu14fmb41zj>2k]Eeu1_l<eu1_rEeu1_k>eu1__Aeu1_k>eu1_sCeu1_k>eu1_sCeu1_k>eu1_sCeu1_`?eu1_sCeu1_k>eu1{rCeu1ca=eu1{|Deu1ca=eu1{qEeu1cl<eu1{qEeu1ca=eu1{|Deu1ca=eu1{|Deu1ca=eu1{|Deu1ca=eu1{qEeu1cl<eu1{qEeu1cl<eu1{qEeu1ca=eu1{|Deu1ca=eu1{|Deu1cu?eu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1c_Aeu1{^Aeu1co6eu1{nKeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c{t2eu1{_?eu1
+    Asia/Hovd <+07>-7 LMT=21996,+06=21600,+08*28800,+07=25200 dmbo3aa31bvlj23zpp52yaAabAy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^AatAy^Aa_Ay^Aa_Ay^Aimu2yj>a_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAat_9q^Ai_Aq^A
+    Asia/Irkutsk <+08>-8 LMT=25025,IMT=25025,+07=25200,+09*32400,+08=28800,+08*28800,+09=32400 dpvs2l51`xxg1l52^ea;4zugs13yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A2^m:4zn63]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=6ysw3
+    Asia/Istanbul <+03>-3 LMT=6952,IMT=7016,EEST*10800,EET=7200,+03=10800,+04*14400 xpvs2u71`wy]1u53^b|52yg>akt3yuCa]?yaAag@yhBars1yc=ayCyg>a^v?y_9ae5ynKa]Bynu3aaFyj;axByt?aiByt?atAyi@aiByi@aiByt?awm;ydi1aoBy]=eze9]k>av=ygDa^=y_Eaa=y|Dak>yhBau?rd84fck55yy5bab13^{?2]`?]bA]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]j@]tA]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hDev=]hD]k>]sC]k>]sC]k>]hD]y=]eD]v=]hD]k>]sC]n>]pC]k>]]E]a=nh?4
+    Asia/Jakarta WIB-7 LMT=25632,BMT=25632,+0720=26400,+0730=27000,+09=32400,+08=28800,WIB=25200 `cnf2]`31`|gy1]h22`nk9]h23`l^:eu14y|t3dbv2eu15]ka2``q>eu16
+    Asia/Jayapura WIT-9 LMT=33768,+09=32400,+0930=34200,WIT=32400 xrgl4ub21bcr<2|{rDeu13
+    Asia/Jerusalem IST-2IDT,M3.4.4/26,M10.5.0 LMT=8454,JMT=8440,IDT*10800,IST=7200,IDDT*14400 tpvs2gf21`bre1uf23jn|G2]k;]j4]{_2]b>]_D]e>]_D]o?]rB]o?]rB^hr14^l92^t53]|@]eA]o?]e>]oB]]E]`?]_A]j@]k>]pI]n8]pI]n8]{H]b;]sC]v=ux{Ayb9atAyk<are5]{3]sy3]m:]rEy`=afHyl:aqDya>asCyu=agFyv;a^Cyj>asCy_?asCy_?amCyp>amCy{=abDyp>acBygAakAyo@anAyz?imCyj>a]Eui@ahAyt?akAy|Aaa@ysAanAyt?ezAyyAad@ydAay@yz?acByyAad@ydAay@yz?axBydAay@yo@anA
+    Asia/Kabul <+0430>-4:30 LMT=16608,+04=14400,+0430=16200 l_m^3mh11bexw12
+    Asia/Kamchatka <+12>-12 LMT=38076,+11=39600,+13*46800,+12=43200,+12*43200 t^ra4ql11^qa83zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC^k>4bhD1^v=3
+    Asia/Karachi PKT-5 LMT=16092,+0530=19800,+0630*23400,+05=18000,PKST*21600,PKT=18000 l_sp3qx11|ebc1eu12{xg3eu1d]i6eu13bdxD5^rc^14y^Aap^6yg>al?ytB
+    Asia/Kashgar <+06>-6 LMT=21020,+06=21600 habg4aB1
+    Asia/Kathmandu <+0545>-5:45 LMT=20476,+0530=19800,+0545=20700 hcp^4a`11`^qc2eu12
+    Asia/Katmandu=Asia/Kathmandu
+    Asia/Khandyga <+09>-9 LMT=32533,+08=28800,+10*36000,+09=32400,+09*32400,+11*39600,+10=36000,+11=39600 xon^4hi31f`e;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sCve66bb85]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=7qz?jvg33
+    Asia/Kolkata=Asia/Calcutta
+    Asia/Krasnoyarsk <+07>-7 LMT=22286,+06=21600,+08*28800,+07=25200,+07*25200,+08=28800 drp^4_x21b^c;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=5ysw3
+    Asia/Kuala_Lumpur <+08>-8 LMT=24406,SMT=24925,+07=25200,+0720*26400,+0720=26400,+0730=27000,+09=32400,+08=28800 drej3wH1`at4p82^qmM3|qc3]h24`__6]h25`u?eu16ydw3baxc17
+    Asia/Kuching <+08>-8 LMT=26480,+0730=27000,+0820*30000,+08=28800,+09=32400 `dce4me21`cg7eu13^ky22{m8]h2avI{m8]h2asI{m8]h2asI{m8]h2asI{m8]h2avI{m8]h2asI{m8]h2b]64ydw3
+    Asia/Kuwait <+03>-3 LMT=11516,+03=10800 pms^5aw21
+    Asia/Macao CST-8 LMT=27250,CST=28800,+10*36000,+09=32400,CDT*32400 `thn3km11zytd13zb<2ywBai?yg>fna21^yC4]h>]xB]`E]k>]_A]h>]sC]k>]sC]k>]vC]]?]sC]k>]sC]a=]]E]a=]rE]l<krEeu1ca=eu1{|Deu1ca=eu1{|Deu1ca=eu1{|Deu1ca=eu1{qEeu1cl<eu1{qEeu1cl<eu1{qEeu1ca=eu1{|Deu1ca=eu1{|Deu1cu?eu1w^Aeu1g_Aeu1w^Aeu1g_Aeu1{sAeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c_Aeu1{sAeu1c_Aeu1{^Aeu1co6eu1{nKeu1c_Aeu1{^Aeu1c_Aeu1{^Aeu1c{t2eu1{_?eu1
+    Asia/Macau=Asia/Macao
+    Asia/Magadan <+11>-11 LMT=36192,+10=36000,+12*43200,+11=39600,+11*39600,+12=43200 todc4mg31b`o63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=5zsw31fcp13
+    Asia/Makassar WITA-8 LMT=28656,MMT=28656,+08=28800,+09=32400,WITA=28800 `cp^4m41`mt=m42^nz93zzx34
+    Asia/Manila PST-8 LMT=-57368,LMT=29032,PDT*32400,PST=28800,JST=32400 |bhn1ef31rgmw13naud12y`7afe5zj54]qe3^mI3ag{8y^5aajHyr@amn=yk6
+    Asia/Muscat <+04>-4 LMT=14064,+04=14400 pcp^4m:1
+    Asia/Nicosia EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=8008,EEST*10800,EET=7200 tdp`4et22byav11y^AaeDy{=ag@yi@atAyaAa|@y^AatAyi@a_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^AatAy^Aa_Ay^Aa_Azp>1
+    Asia/Novokuznetsk <+07>-7 LMT=20928,+06=21600,+08*28800,+07=25200,+07*25200 hmdc4]E1^co63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC^k>4bhD1^v=3
+    Asia/Novosibirsk <+07>-7 LMT=19900,+06=21600,+08*28800,+07=25200,+07*25200 `nn^4ar11fbe;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_Ard54nw;1]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=3ysw3atx1
+    Asia/Omsk <+06>-6 LMT=17610,+05=18000,+07*25200,+06=21600,+06*21600,+07=25200 lsk^4c<1^]h;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=5ysw3
+    Asia/Oral <+05>-5 LMT=12324,+03=10800,+05=18000,+06*21600,+06=21600,+05*18000,+04=14400 ppdc4y]21b`o62vugs13zaA4]_A^bA2a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A5b_A6]_A]tA]_A]_A^m:2zn65b_A6]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>^hD2
+    Asia/Phnom_Penh <+07>-7 LMT=25180,PLMT=25590,+07=25200,+08=28800,+09=32400 dwap3D1|kb5ga32^my^13zhh24^^@2
+    Asia/Pontianak WIB-7 LMT=26240,PMT=26240,+0730=27000,+09=32400,+08=28800,WITA=28800,WIB=25200 `q`r3]m21`_dJ]m22`my9eu13y{y3dbv2eu14]ka2``q>eu15^wrI6
+    Asia/Pyongyang KST-9 LMT=30180,KST=30600,JST=32400,KST=32400 |v]r3ib21`k]4eu12^`]a13^_yg21]cz2
+    Asia/Qatar <+03>-3 LMT=12368,+04=14400,+03=10800 pcp^4m|11^x_u12
+    Asia/Qostanay <+05>-5 LMT=15268,+04=14400,+05=18000,+06*21600,+06=21600,+05*18000 lpdc4ir21b`o62zugs13zaA4]_A^bA2a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A1^m:2zn63]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>^hD4r{rD2
+    Asia/Qyzylorda <+05>-5 LMT=15712,+04=14400,+05=18000,+06*21600,+06=21600,+05*18000 lpdc4md21b`o62zugs13zaA4]_A^bA2a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5a_Azl:4zn63b_A2]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>^hD4r`a?2
+    Asia/Rangoon <+0630>-6:30 LMT=23087,RMT=23087,+0630=23400,+09=32400 dpvs2^_21`pvg1^_22`qyGeu13uzc3
+    Asia/Riyadh <+03>-3 LMT=11212,+03=10800 pms{4q`31
+    Asia/Saigon=Asia/Ho_Chi_Minh
+    Asia/Sakhalin <+11>-11 LMT=34248,+09=32400,+12*43200,+11=39600,+11*39600,+10=36000 xndo3us11byvg13v]`c12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A5^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC^k>4bsC5]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=3ysw3aom1
+    Asia/Samarkand <+05>-5 LMT=16073,+04=14400,+05=18000,+06*21600,+06=21600 lpdc4dy11b`o62zugs13zaA4]_A^bA2a_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A
+    Asia/Seoul KST-9 LMT=30472,KST=30600,JST=32400,KDT*36000,KST=32400,KDT*34200 |v]r3ey11`k]4eu12^m^a14^lz23yt9a{By_?a{Byb?agFyv;bqs21`kc1eu15{y;eu1cwGeu1{k<eu1chDeu1{`=eu1c]Eeu1{`=eu1c]Eeu1{`=eu1c]Eeu1{`=eu1doNeu14fqnK3]k>]sC]k>
+    Asia/Shanghai=Asia/Chongqing
+    Asia/Singapore <+08>-8 LMT=24925,SMT=24925,+07=25200,+0720*26400,+0720=26400,+0730=27000,+09=32400,+08=28800 drej3p81`at4p82^qmM3|qc3]h24`__6]h25`u?eu16ydw3baxc17
+    Asia/Srednekolymsk <+11>-11 LMT=36892,+10=36000,+12*43200,+11=39600,+11*39600,+12=43200 todc4qq21b`o63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=5ysw3
+    Asia/Taipei CST-8 LMT=29160,CST=28800,JST=32400,CDT*32400 |kzd3eb31bmri12]]n8^aF3y]=aiBytBa_Ayg>ayCyg>ayCyg>ayCyg>ae>y{Fab>y^Dab>y^Dab>yaAabAyaAa_AyaAa_AyaAa_AyaAayFyj;avFyj;a|h=yaAa_AyaAah]4yp8
+    Asia/Tashkent <+05>-5 LMT=16631,+05=18000,+07*25200,+06=21600,+06*21600 lpdc4vg11^`o63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1
+    Asia/Tbilisi <+04>-4 LMT=10751,TBMT=10751,+03=10800,+05*18000,+04=14400,+04*14400 tpvs2n11`]kl1n12^ba`14zsuI3yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A2u^Ay^Aa_Ay^Aa_Az^A4^_A3y^AatAyvr1ak>yrCak>ygDav=ygDav=ygDak>yrCak>yrCak>zm85nw;2^v=4
+    Asia/Tehran <+0330>-3:30 LMT=12344,TMT=12344,+0430*16200,+0330=12600,+05*18000,+04=14400 pdgz3e]21`zvDe]23|jsi1eu12`|Ceu15bn>4]l<^c93`iBeu12{x:eu1ceAeu1{jAeu1cch;eu1{f=eu1c_Aeu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c_Aeu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c_Aeu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c_Aeu1{dAeu1cjr2eu1{dAeu1c_Aeu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c_Aeu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c_Aeu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c|@eu1{dAeu1c_Aeu1{dAeu1c|@eu1{dAeu1
+    Asia/Tel_Aviv=Asia/Jerusalem
+    Asia/Thimbu <+06>-6 LMT=21516,+0530=19800,+06=21600 h{a|4q21``{g1eu12
+    Asia/Thimphu=Asia/Thimbu
+    Asia/Tokyo JST-9 LMT=33539,JDT*36000,JST=32400 zmh|22^yn]21]l<]^C]`?]gF]w;]gF]w;
+    Asia/Tomsk <+07>-7 LMT=20391,+06=21600,+08*28800,+07=25200,+07*25200 heo^4vb11^kd;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>^z24bv@1]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=3ysw3als1
+    Asia/Ujung_Pandang=Asia/Makassar
+    Asia/Ulaanbaatar=Asia/Choibalsan
+    Asia/Ulan_Bator=Asia/Choibalsan
+    Asia/Urumqi=Asia/Kashgar
+    Asia/Ust-Nera <+10>-10 LMT=34374,+08=28800,+09=32400,+11=39600,+12*43200,+11*39600,+10=36000,+12=43200 xon^4wo11f`e;2zugs14raA3a_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A6^m:3zn64]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=7qz?jvg36
+    Asia/Vientiane <+07>-7 LMT=24624,PLMT=25590,+07=25200,+08=28800,+09=32400 dwap3]B1|kb5ga32^my^13zhh24^^@2f]s13ydp8
+    Asia/Vladivostok <+10>-10 LMT=31651,+09=32400,+11*39600,+10=36000,+10*36000,+11=39600 |mra4jG1^ba83zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=5ysw3
+    Asia/Yakutsk <+09>-9 LMT=31138,+08=28800,+10*36000,+09=32400,+09*32400,+10=36000 |on^4kd11b`e;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1^m:3zn62]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=5ysw3
+    Asia/Yangon=Asia/Rangoon
+    Asia/Yekaterinburg <+05>-5 LMT=14553,PMT=13505,+04=14400,+06*21600,+05=18000,+05*18000,+06=21600 llxz3th31tvd3|K2njs;4zugs13yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A5b_A2^m:4zn63]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=6ysw3
+    Asia/Yerevan <+04>-4 LMT=10680,+03=10800,+05*18000,+04=14400,+04*14400 tpdc4u31^ba`13zsuI2yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A4b_A1]_A]_A]_A]_A]_A]_A]_A^_A3zwp12]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD
+    Atlantic/Azores <-01>1<+00>,M3.5.0/0,M10.5.0/1 LMT=-6160,HMT=-6872,-01*-3600,-02=-7200,+00*0,-01=-3600,WEST*3600,WET=0 dp_x2]m21bs{M3zvu42au<]e;yhEax<yhEax<yhEa{<yhEax<yhE]vr2]^@]mq1]u?]tA]j@]iB]j@]iB]u?]mq1]u?]_A]_A]xp1]_A]j@]tA]iB]u?]_A]_A]j@]tA]iB]hD]c9]cE]y@]bA]]?zz34]m:bo63]a=ze34]l<bz53]l<zz34]w;bz53]l<zz34]w;bz53]`?]_Ai_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A^_A5rdo@4]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_Abn87zm86^p74^l95]_A]_A]_A]_A]tA
+    Atlantic/Bermuda AST4ADT,M3.2.0,M11.1.0 LMT=-15558,BST*-11958,BMT=-15558,ADT*-10800,AST=-14400 p`m^3ca12`ibMca11{r@ca1cfBca1{m>ca1lt_<ca14^xx<3ydJak>y|Dal<yfFaw;yfFamq1ya;aqGyw9afHyw9a{Hyb9a{Hyb9a{Hyw9ag|3yj>abtBy^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    Atlantic/Canary WET0WEST,M3.5.0/1,M10.5.0 LMT=-3696,-01=-3600,WET=0,WEST*3600 dfz`4]31bvfJ2vrx`13aj@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Atlantic/Cape_Verde <-01>1 LMT=-5644,-02=-7200,-01*-3600,-01=-3600 ff^v31^`w]12yxg3j_d]13
+    Atlantic/Faeroe WET0WEST,M3.5.0/1,M10.5.0 LMT=-1624,WET=0,WEST*3600 `evq3uo11b|gk22]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Atlantic/Faroe=Atlantic/Faeroe
+    Atlantic/Jan_Mayen=Arctic/Longyearbyen
+    Atlantic/Madeira WET0WEST,M3.5.0/1,M10.5.0 LMT=-4056,FMT=-4056,+00*0,-01=-3600,+01*3600,WET=0,WEST*3600 dp_x2e>1^s{M3zvu42au<]e;yhEax<yhEax<yhEa{<yhEax<yhE]vr2]^@]mq1]u?]tA]j@]iB]j@]iB]u?]mq1]u?]_A]_A]xp1]_A]j@]tA]iB]u?]_A]_A]j@]tA]iB]hD]c9]cE]y@]bA]]?zz34]m:bo63]a=ze34]l<bz53]l<zz34]w;bz53]l<zz34]w;bz53]`?]_Ai_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A^_A5ryo@6]j@]_A]_A]_A]tA]_A]_A]_Aa_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Atlantic/Reykjavik GMT0 LMT=-5280,+00*0,-01=-3600,GMT=0 dguq3mq12zzu91avFyj;adIy|8adIyzj1az8yd`Ce_Aab;ypG]b;]|F]w;]rE]l<]rE]l<]rE]l<]gF]w;]gF]`?]^C]`?]^C]`?]sC]k>]^C]`?]sC]`?]^C]`?]^C]`?]^C]`?]^C]`?]sC]`?]^C]`?]^C]`?]^C]`?]^C]`?]^C]`?]sC]`?]^C]`?]^C]`?]^C]`?]^C]`?]sC^`?3
+    Atlantic/South_Georgia <-02>2 LMT=-8768,-02=-7200 h`m^3]n11
+    Atlantic/St_Helena GMT0 LMT=-1368,JMT=-1368,GMT=0 ``m^3ug11`re^2ug12
+    Atlantic/Stanley <-03>3 LMT=-13884,SMT=-13884,-03*-10800,-04=-14400,-02*-7200,-03=-10800 l`m^3i]31`xtGi]33bpgK2yi@atAyi@aiByi@atAyi@atAyi@atAy|8b{ah15zu=4ygDaa=y|Dba=2^hD3av=ygDav=ygDav=ygDav=y|Daa=y|Dav=ygDav=ygDav=ygDav=ygDav=y|Dav=ygDav=ygDav=ygDav=ygDav=ahDaa=yqEal<yqEaa=y|Daa=y|Daa=y|Daa=y|Daa=yqEaa=y|Daa=y|Dba=5
+    Australia/ACT AEST-10AEDT,M10.1.0,M4.1.0/3 LMT=36292,AEDT*39600,AEST=36000 ta{c3id32jikG1]v7]emJ]b8]_A]_A]tA]j@]]nM]b;]|F]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]`?]sC]w;]gF]w;]gF]w;]gF]a=]hD]v=]]E]v=]]E]a=]]E]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]k>]sC]k>]sC]k>]sC]k>]hD]v=]k>]sC]hD]k>]sC]k>]sC]k>]hD]v=]hD]k>]sC]v=]hD]`?
+    Australia/Adelaide ACST-9:30ACDT,M10.1.0,M4.1.0/3 LMT=33260,ACST=32400,ACDT*37800,ACST=34200 xa{c3qr21bgn43d_zBeu12_v7eu1_emJeu1_b8eu1__Aeu1__Aeu1_tAeu1_j@eu1_]nMeu1_b;eu1_|Feu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_l<eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_l<eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_a=eu1_hDeu1_v=eu1_]Eeu1_v=eu1_]Eeu1_a=eu1_]Eeu1_a=eu1_]Eeu1_w;eu1_gFeu1_v=eu1_hDeu1_l<eu1_gFeu1_a=eu1_]Eeu1_v=eu1_hDeu1_k>eu1_sCeu1_k>eu1_sCeu1_k>eu1_sCeu1_k>eu1_hDeu1_v=eu1_hDeu1_v=eu1_hDeu1_k>eu1_sCeu1_k>eu1_sCeu1_k>eu1_hDeu1_v=eu1_hDeu1_k>eu1_sCeu1_v=eu1_hDeu1_`?eu1
+    Australia/Brisbane AEST-10 LMT=36728,AEDT*39600,AEST=36000 tdxc3uv22jfnG1]v7]emJ]b8]_A]_A]tA]j@]]nM]b;]_zB]w;]gF]w;]gF]w;
+    Australia/Broken_Hill ACST-9:30ACDT,M10.1.0,M4.1.0/3 LMT=33948,AEST=36000,ACST=32400,ACDT*37800,ACST=34200 xa{c3a]21^hr12b|x24d_zBeu13_v7eu1_emJeu1_b8eu1__Aeu1__Aeu1_tAeu1_j@eu1_]nMeu1_b;eu1_|Feu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_l<eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_`?eu1_sCeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_a=eu1_hDeu1_v=eu1_]Eeu1_v=eu1_]Eeu1_a=eu1_]Eeu1_w;eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_l<eu1_gFeu1_w;eu1_gFeu1_w;eu1_gFeu1_k>eu1_sCeu1_k>eu1_sCeu1_k>eu1_sCeu1_k>eu1_hDeu1_v=eu1_hDeu1_v=eu1_hDeu1_k>eu1_sCeu1_k>eu1_sCeu1_k>eu1_hDeu1_v=eu1_hDeu1_k>eu1_sCeu1_v=eu1_hDeu1_`?eu1
+    Australia/Canberra=Australia/ACT
+    Australia/Currie AEST-10AEDT,M10.1.0,M4.1.0/3 LMT=35356,AEDT*39600,AEST=36000 x]od3aD2fynF1]j@]hD]w;]gF]w;]|jH]b8]_A]_A]tA]j@]dbI]_A]sC]l<]rE]l<]rE]a=]rE]b;]|F]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]k>]hD]v=]hD]w;]gF]w;]gF]w;]rE]v=]]E]v=]]E]a=]]E]a=]]E]k>]tA]j@]tA]j@]tA]j@]tA]j@]tA]_A]tA]j@]tA]j@]tA]j@]tA]j@]k>]sC]iB]j@]tA]j@]tA]j@]tA]j@]tA]_A]_A]j@]iB
+    Australia/Darwin ACST-9:30 LMT=31400,ACST=32400,ACDT*37800,ACST=34200 |a{c3eO1^gn43d_zBeu12_v7eu1_emJeu1_b8eu1__Aeu1__Aeu1_tAeu1_j@eu1
+    Australia/Eucla <+0845>-8:45 LMT=30928,+0945*35100,+0845=31500 |nwd3]k12h|nFaL1_v7aL_emJaL_b8aL__AaL__AaL_mv^1aL_w;aL_qe9aL_w;aL_wd8aL_x9aL_gv?aL_m:aL_hDaL_k>aL_sCaL_k>aL
+    Australia/Hobart=Australia/Currie
+    Australia/LHI <+1030>-10:30<+11>-11,M10.1.0,M4.1.0 LMT=38180,AEST=36000,+1130*41400,+1030=37800,+11*39600 ta{c3ii11bj`y23dgFeu12{k<eu1cgFeu1{v;eu1cgFeu1{v;eu1cgFeu1{v;eu1dgFeu14]a=_hDeu1]v=_]Eeu1]v=_]Eeu1]a=_]Eeu1]w;_gFeu1]w;_gFeu1]w;_gFeu1]l<_gFeu1]w;_gFeu1]w;_gFeu1]k>_sCeu1]k>_sCeu1]k>_sCeu1]k>_hDeu1]v=_k>eu1]sC_hDeu1]k>_sCeu1]k>_sCeu1]k>_hDeu1]v=_hDeu1]k>_sCeu1]v=_hDeu1]`?
+    Australia/Lindeman AEST-10 LMT=35756,AEDT*39600,AEST=36000 xdxc3q72ffnG1]v7]emJ]b8]_A]_A]tA]j@]]nM]b;]_zB]w;]gF]w;]gF]w;]gF]l<]gF]w;
+    Australia/Lord_Howe=Australia/LHI
+    Australia/Melbourne AEST-10AEDT,M10.1.0,M4.1.0/3 LMT=34792,AEDT*39600,AEST=36000 xa{c3ub12fikG1]v7]emJ]b8]_A]_A]tA]j@]]nM]b;]|F]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]a=]hD]v=]hD]k>]]E]a=]]E]a=]]E]w;]gF]w;]gF]l<]gF]w;]gF]v=]hD]k>]sC]k>]sC]k>]sC]k>]hD]v=]k>]sC]hD]k>]sC]k>]sC]k>]hD]v=]hD]k>]sC]v=]hD]`?
+    Australia/NSW=Australia/ACT
+    Australia/North=Australia/Darwin
+    Australia/Perth AWST-8 LMT=27804,AWDT*32400,AWST=28800 `owd3aO2f|nF1]v7]emJ]b8]_A]_A]mv^1]w;]qe9]w;]wd8]x9]gv?]m:]hD]k>]sC]k>
+    Australia/Queensland=Australia/Brisbane
+    Australia/South=Australia/Adelaide
+    Australia/Sydney=Australia/ACT
+    Australia/Tasmania=Australia/Currie
+    Australia/Victoria=Australia/Melbourne
+    Australia/West=Australia/Perth
+    Australia/Yancowinna=Australia/Broken_Hill
+    Brazil/Acre=America/Porto_Acre
+    Brazil/DeNoronha=America/Noronha
+    Brazil/East=America/Sao_Paulo
+    Brazil/West=America/Manaus
+    CET CET-1CEST,M3.5.0,M10.5.0/3 LMT=1050,BMT=1050,WET=0,CET=3600,CEST*7200,WEST*3600 |pvs2sl21bec=2^``H3zpo14]h>elB]k>]sC]k>ff52nh:5]hD]l<]qG]g=]`E]b>]iB]iB]u?]j@]tA]_A]_A]iB]u?]tA]j@]iBij@]iB]u?]tA]j@]iB]u?]_A]_A]j@]iB]_A]_A]j@]tA]iB]u?]_A]_A]j@]tA]iB]hD]c9^|74z|p23]v=]tA]_A]r?]lB]r?]|F]d=]]q]1]j@]tA]_A]_A]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    CST6CDT CST6CDT,M3.2.0,M11.1.0 CST=-21600,CDT*-18000 ^bt|31yrCak>yrCagxGyoy3a{_Gy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    Canada/Atlantic=America/Halifax
+    Canada/Central=America/Rainy_River
+    Canada/Eastern=America/Montreal
+    Canada/Mountain=America/Edmonton
+    Canada/Newfoundland=America/St_Johns
+    Canada/Pacific=America/Vancouver
+    Canada/Saskatchewan=America/Regina
+    Canada/Yukon=America/Whitehorse
+    Chile/Continental=America/Santiago
+    Chile/EasterIsland <-06>6<-05>,M9.1.6/22,M4.1.6/22 LMT=-26248,EMT=-26248,-06*-21600,-07=-25200,-06=-21600,-05*-18000 |`m^3u]11`zqj1u]13rpsc12yu=agFyv;aiByj>asCyj>ahDyu=a^Cy_?ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyu=ahDyj>asCzj>4bsC5yj>asCyj>ahDyu=ahDyu=ahDy^Aa_Ayj>asCyj>ahDyu=atAyi@ahDyj>asCyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>aiBysAatAyj>ahDyu=ahDyu=ahDyu=ahDyj>asCyj>asCyj>ahDyu=ahDyt?aiByj>asCyi@atAyrCax9ypGaw;yfFal<yqEal<ytv1an8yoIan8yoIan8yfFak>yrCak>yrCak>yrCa`?y]C
+    Cuba=America/Havana
+    EET EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=5692,AMT=5692,EEST*10800,EET=7200,CET=3600,CEST*7200 xepd3al11`ogF]n13^z^A2yd5aic9za25nrp14ux=ypAbbA3zbw82yp;ai]H]iEex<]_A]j@]m@]qAaj@utA]{@ygAyx@m_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    EST=America/Coral_Harbour
+    EST5EDT EST5EDT,M3.2.0,M11.1.0 EST=-18000,EDT*-14400 zat|31yrCak>yrCagxGyoy3a{_Gy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    Egypt=Africa/Cairo
+    Eire IST-1GMT0,M10.5.0,M3.5.0/1 LMT=-1521,DMT=-1521,IST*2079,BST*3600,GMT=0,IST*3600,GMT*0,IST=3600 `sjt2nl11hvfc1nl12`l<nl14^tA3]c?]qA]wA]|@]bA]|@]vC]]?]bA^g@5]iB]iB]v=]sC]`?]sC]k>]sC]u?]tA]j@]^C]u?]iB]u?]tA]j@]iB]u?]iB]u?]tA]_A]iB]u?]tA]j@]iB]u?]iB]u?]tA]j@]iB]hD]c9]j_7]`?]rE]u?]iB]k>]sC]u?]tA]j@]tA]_A]tA]j@]u?]tA]j@]iB]u?]^C]u?]tA]j@]iB]u?]iB]u?]tA]j@]j@]hD]v=]hD]k>]sC]v=]hD]v=]hD]v=]hD]v=]]E]m:rpG7j^d36]a=]]E]a=]]E]a=]]E]a=]]E]v=]hD]v=]hD]v=]]E]a=]]E]a=]]Eyj>]sC]k>]sC]k>]sC]k>]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]sC]`?
+    Etc/GMT GMT0 GMT=0
+    Etc/GMT+0=Etc/GMT
+    Etc/GMT+1 <-01>1 -01=-3600
+    Etc/GMT+10 <-10>10 -10=-36000
+    Etc/GMT+11 <-11>11 -11=-39600
+    Etc/GMT+12 <-12>12 -12=-43200
+    Etc/GMT+2 <-02>2 -02=-7200
+    Etc/GMT+3 <-03>3 -03=-10800
+    Etc/GMT+4 <-04>4 -04=-14400
+    Etc/GMT+5 <-05>5 -05=-18000
+    Etc/GMT+6 <-06>6 -06=-21600
+    Etc/GMT+7 <-07>7 -07=-25200
+    Etc/GMT+8 <-08>8 -08=-28800
+    Etc/GMT+9 <-09>9 -09=-32400
+    Etc/GMT-0=Etc/GMT
+    Etc/GMT-1 <+01>-1 +01=3600
+    Etc/GMT-10 <+10>-10 +10=36000
+    Etc/GMT-11 <+11>-11 +11=39600
+    Etc/GMT-12 <+12>-12 +12=43200
+    Etc/GMT-13 <+13>-13 +13=46800
+    Etc/GMT-14 <+14>-14 +14=50400
+    Etc/GMT-2 <+02>-2 +02=7200
+    Etc/GMT-3 <+03>-3 +03=10800
+    Etc/GMT-4 <+04>-4 +04=14400
+    Etc/GMT-5 <+05>-5 +05=18000
+    Etc/GMT-6 <+06>-6 +06=21600
+    Etc/GMT-7 <+07>-7 +07=25200
+    Etc/GMT-8 <+08>-8 +08=28800
+    Etc/GMT-9 <+09>-9 +09=32400
+    Etc/GMT0=Etc/GMT
+    Etc/Greenwich=Etc/GMT
+    Etc/UCT UTC0 UTC=0
+    Etc/UTC=Etc/UCT
+    Etc/Universal=Etc/UCT
+    Etc/Zulu=Etc/UCT
+    Europe/Amsterdam CET-1CEST,M3.5.0,M10.5.0/3 LMT=1172,NST*4772,AMT=1172,+0020=1200,+0120*4800,CET=3600,CEST*7200 |tqc1yh22`x]t2yh21{g>yh2klByh2_k>yh2_iByh2__Ayh2_tAyh2_j@yh2_tAyh2_j@yh2_tAyh2_j@yh2_|@yh2_iByh2_aFyh2_]<yh2_j@yh2_tAyh2_vFyh2_h;yh2_zDyh2_d=yh2_]Eyh2_a=yh2_cEyh2_p=yh2_qDyh2_m=yh2_tDyh2_j=yh2_wDyh2_g=yh2_rEyh2_l<yh2_`Eyh2_s=yh2_nDyh2_p=yh2_qDyh2_m=yh2_wDyh2_g=yh2_oEyh2tt3yh24lw8]h23_]E]h2_a=]h2_`E]h2_s=]h2xsD]h26fiq25]v=]tA]_A]_A]_A]r?]cu^1]j@]tA]_A]_A]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Andorra CET-1CEST,M3.5.0,M10.5.0/3 LMT=364,WET=0,CET=3600,CEST*7200 |rej3ab31bi{m12bgcf13]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Astrakhan <+04>-4 LMT=11532,+03=10800,+05*18000,+04=14400,+04*14400 pmdc4qv21bco63zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A4b_A1]_A]tA^_A3z`_14b_A1]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=3ysw3aom1
+    Europe/Athens=EET
+    Europe/Belfast GMT0BST,M3.5.0/1,M10.5.0 LMT=-75,BST*3600,GMT=0,BDST*7200,BST=3600 `|kq1h22fmef21]l<]tA]c?]qA]wA]|@]bA]|@]vC]]?]bA]g@]iB]iB]v=]sC]`?]sC]u?]iB]u?]tA]j@]^C]u?]iB]u?]tA]j@]iB]u?]iB]u?]tA]_A]iB]u?]tA]j@]iB]u?]iB]u?]tA]j@]iB]hD]c9zre13]c9]gF]w;]gF]l<]rE]u?]lB]u9by72]tA]j@]`?zp23]b;by72]l<]rE]k>]sC]u?]tA]j@]tA]_A]tA]j@]u?]tA]j@]iB]u?]^C]u?]tA]j@]iB]u?]iB]u?]tA]j@]j@]hD]v=]hD]k>]sC]v=]hD]v=]hD]v=]hD]v=]]E]m:rpG4j^d32^a=1]]E]a=]]E]a=]]E]a=]]E]v=]hD]v=]hD]v=]]E]a=]]E]a=]]Eyj>]sC]k>]sC]k>]sC]k>]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]sCzq62
+    Europe/Belgrade CET-1CEST,M3.5.0,M10.5.0/3 LMT=4920,CET=3600,CEST*7200 xo_x2ed21^zfz12isq1]v=]tA]_A]_A]kD]f<]{ae1]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Berlin=Arctic/Longyearbyen
+    Europe/Bratislava CET-1CEST,M3.5.0,M10.5.0/3 LMT=3464,PMT=3464,CEST*7200,CET=3600,GMT*0 |iss1e41`mri1e43zrfJ2ah>elB]k>]sC]k>]q^G]pu2]v=]tA]_A]_A]_A]_A]hD]h>be54]y7zd52]u?]iB]u?]qA]m@]|nO]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Brussels=CET
+    Europe/Bucharest EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=6264,BMT=6264,EEST*10800,EET=7200 xyh`3eM1`apg1eM3^gL2]o<]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]vjg1yv;]tAaj@e_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tAu^A]_A]_A]_A]_A]_A]_Ay^Aa_Ay^AatAyrCbc63
+    Europe/Budapest CET-1CEST,M3.5.0,M10.5.0/3 LMT=4580,CEST*7200,CET=3600 xoi_3yn22^]fK1ah>elB]k>]sC]k>]vC]h>]^C]u?qo|Eitr1]v=]tA]_A]_AqxCabAe_>yvAa|@]_A]_A]_A]tA]j@uv{4yk<irE]l<]|F]b;]|F]b;u_`H]j@]_A]_A]_A]_A]_A]_Ae_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Busingen CET-1CEST,M3.5.0,M10.5.0/3 LMT=2048,BMT=1786,CEST*7200,CET=3600 |mlw1mm11`sth1su13bvco12]k>]sC]k>arbf1]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Chisinau EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=6920,CMT=6900,BMT=6264,EEST*10800,EET=7200,CET=3600,CEST*7200,MSD*14400,MSK=10800 xpvs2u81`ive1i92`^i>eM4^gL3]o<]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]zMzlO6nhi15]v=]tA]_Ari=8zgbd17yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_Azz33fv=4]_A]_Au^Ay^Aa_Ay^Aa_Ay^Aa_Ay^AatAyrCik>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hDvv54
+    Europe/Copenhagen CET-1CEST,M3.5.0,M10.5.0/3 LMT=3020,CMT=3020,CEST*7200,CET=3600 |_m^3aB1`|e4aB3zwzG2y]=eveIelq2]v=]tA]_A]_A]_A]r<]fH]n;]|F]c9]pI]n8]ay^1]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Dublin=Eire
+    Europe/Gibraltar CET-1CEST,M3.5.0,M10.5.0/3 LMT=-1284,BST*3600,GMT=0,BDST*7200,CET=3600,CEST*7200 `sjt2ae12fvfc11]l<]tA]c?]qA]wA]|@]bA]|@]vC]]?]bA]g@]iB]iB]v=]sC]`?]sC]u?]iB]u?]tA]j@]^C]u?]iB]u?]tA]j@]iB]u?]iB]u?]tA]_A]iB]u?]tA]j@]iB]u?]iB]u?]tA]j@]iB]hD]c9zre13]c9]gF]w;]gF]l<]rE]u?]lB]u9by72]tA]j@]`?zp23]b;by72]l<]rE]k>]sC]u?]tA]j@]tA]_A]tA]j@]u?]tA]j@]iB]u?]^C]u?^tA4zjsJ5]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Guernsey GMT0BST,M3.5.0/1,M10.5.0 LMT=-609,BST*3600,GMT=0,CET=3600,CEST*7200,BDST*7200,BST=3600 `hpw3^C2faa31]l<]tA]c?]qA]wA]|@]bA]|@]vC]]?]bA]g@]iB]iB]v=]sC]`?]sC]u?]iB]u?]tA]j@]^C]u?]iB]u?]tA]j@]iB]u?]iB]u?]tA]_A]iB]u?]tA]j@]iB]u?]iB]u?]tA]j@]iB]hD]c9r|;4f|l23]v=]tA]_A]_A]_Arh35ji61by72]tA]j@]`?zp25]b;by72]l<]rE]k>]sC]u?]tA]j@]tA]_A]tA]j@]u?]tA]j@]iB]u?]^C]u?]tA]j@]iB]u?]iB]u?]tA]j@]j@]hD]v=]hD]k>]sC]v=]hD]v=]hD]v=]hD]v=]]E]m:rpG6j^d32^a=1]]E]a=]]E]a=]]E]a=]]E]v=]hD]v=]hD]v=]]E]a=]]E]a=]]Eyj>]sC]k>]sC]k>]sC]k>]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]sCzq62
+    Europe/Helsinki EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=5989,HMT=5989,EEST*10800,EET=7200 xd`r2xb11`nzj1xb13^kiF2]eAeubf1]_A]_A]_Aa_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Isle_of_Man GMT0BST,M3.5.0/1,M10.5.0 LMT=-1075,BST*3600,GMT=0,BDST*7200,BST=3600 `qew2p^12fxk`11]l<]tA]c?]qA]wA]|@]bA]|@]vC]]?]bA]g@]iB]iB]v=]sC]`?]sC]u?]iB]u?]tA]j@]^C]u?]iB]u?]tA]j@]iB]u?]iB]u?]tA]_A]iB]u?]tA]j@]iB]u?]iB]u?]tA]j@]iB]hD]c9zre13]c9]gF]w;]gF]l<]rE]u?]lB]u9by72]tA]j@]`?zp23]b;by72]l<]rE]k>]sC]u?]tA]j@]tA]_A]tA]j@]u?]tA]j@]iB]u?]^C]u?]tA]j@]iB]u?]iB]u?]tA]j@]j@]hD]v=]hD]k>]sC]v=]hD]v=]hD]v=]hD]v=]]E]m:rpG4j^d32^a=1]]E]a=]]E]a=]]E]a=]]E]v=]hD]v=]hD]v=]]E]a=]]E]a=]]Eyj>]sC]k>]sC]k>]sC]k>]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]sCzq62
+    Europe/Istanbul=Asia/Istanbul
+    Europe/Jersey GMT0BST,M3.5.0/1,M10.5.0 LMT=-506,BST*3600,GMT=0,CET=3600,CEST*7200,BDST*7200,BST=3600 ^cng32ffcC1]l<]tA]c?]qA]wA]|@]bA]|@]vC]]?]bA]g@]iB]iB]v=]sC]`?]sC]u?]iB]u?]tA]j@]^C]u?]iB]u?]tA]j@]iB]u?]iB]u?]tA]_A]iB]u?]tA]j@]iB]u?]iB]u?]tA]j@]iB]hD]c9r|;4f|l23]v=]tA]_A]_A]_Arh35ji61by72]tA]j@]`?zp25]b;by72]l<]rE]k>]sC]u?]tA]j@]tA]_A]tA]j@]u?]tA]j@]iB]u?]^C]u?]tA]j@]iB]u?]iB]u?]tA]j@]j@]hD]v=]hD]k>]sC]v=]hD]v=]hD]v=]hD]v=]]E]m:rpG6j^d32^a=1]]E]a=]]E]a=]]E]a=]]E]v=]hD]v=]hD]v=]]E]a=]]E]a=]]Eyj>]sC]k>]sC]k>]sC]k>]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]hD]v=]hD]k>]sC]k>]sC]k>]sC]k>]sC]k>]sCzq62
+    Europe/Kaliningrad EET-2 LMT=4920,CEST*7200,CET=3600,EEST*10800,EET=7200,MSD*14400,MSK=10800,+03=10800 xe|a3ed22^gsH1ah>elB]k>]sC]k>]q^G]pu2]v=]tA]_A]_A]_ArG4^v13yjAbt>6zzjb15yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A3b_A4]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=7ysw3
+    Europe/Kiev EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=7324,KMT=7324,EET=7200,MSK=10800,CET=3600,CEST*7200,MSD*14400,EEST*10800 tpvs2qi31`]kl1qi32b`o63zc^<5nec14]v=]tAv_33vs]e16yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_Azb97frg12]_A]_A]_A]_A]_A]_A]_A]_A]tAr]47
+    Europe/Kirov MSK-3 LMT=11928,+03=10800,+05*18000,+04=14400,MSD*14400,MSK=10800,MSK=14400 ^|^^41rtt;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A4b_A5]_A]tA^_A3z`_14b_A5]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=6ysw3
+    Europe/Kyiv=Europe/Kiev
+    Europe/Lisbon WET0WEST,M3.5.0/1,M10.5.0 LMT=-2205,WEST*3600,WET=0,WEMT*7200,CET=3600,CEST*7200 _p_x2za2^s{M2zvu41au<]e;yhEax<yhEax<yhEa{<yhEax<yhE]vr2]^@]mq1]u?]tA]j@]iB]j@]iB]u?]mq1]u?]_A]_A]xp1]_A]j@]tA]iB]u?]_A]_A]j@]tA]iB]hD]c9]cE]y@]bA]]?zz33]m:bo62]a=ze33]l<bz52]l<zz33]w;bz52]l<zz33]w;bz52]`?]_Ai_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A^_A4vyr:2^_A1]_AatA]_A]_A]_A]tA]j@y^A]_A]_A]_A]_A]_A]_A]tA]_A]_Aa_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A^_A4^_A5]_A]_A]_A]_A]_A^tA1
+    Europe/Ljubljana CET-1CEST,M3.5.0,M10.5.0/3 LMT=3484,CET=3600,CEST*7200 |o_x2q31zyfz12isq1]v=]tA]_A]_A]_A]r?]{ae1]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/London=Europe/Belfast
+    Europe/Luxembourg CET-1CEST,M3.5.0,M10.5.0/3 LMT=1476,CEST*7200,CET=3600,WEST*3600,WET=0,WET=3600,WEST*7200 |ozm3i_22zfv<1a^=yrCad=esC]k>vn64^`93ihDqk<eqGuf=e`Eua>aiByhBeu?ui@atAyaAa|@yhBau?ysAaj@yhBaj@yhBiu?]tA]j@]iB]u?]_A]_A]j@]iB]_A]_A]j@]tA]iB]u?]_A]_A]j@]tA]iB]hD]c9^j76znq25]v=]tA]_A^u?2^iB1]r?]|F]d=]]q]1]j@]tA]_A]_A]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Madrid CET-1CEST,M3.5.0,M10.5.0/3 LMT=-884,WEST*3600,WET=0,WEMT*7200,CEST*7200,CET=3600 ^sej32zzlB1ag@y^AabAy^x4a^@ylq1au?ysAaj@]iB]j@yhBau?ymd8aa:y^Azp23]n>fs_12z_?5zwe24ah;ykEau?yhBau?yhBau?yhBau?you2ak>y|dJaj@ysAaj@yi@a_AysAaj@etA]_A]_A]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Malta CET-1CEST,M3.5.0,M10.5.0/3 LMT=3484,CEST*7200,CET=3600 |jpb3q32^hbH1ya;a_AyaAa]?yuCas=ygDau?y^Aax`Eeon2]v=]tA]|@]u?]lBun?ebA]^Cu_?]^Cev=]hDutxByv;a|F]b;]|F]b;]qG]b;]|F]b;]gF]w;]|F]w;]|@]_A]aC]y=eeDyj>asCyj>asCyj>asCyj>asCyj>alByf@atA]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Mariehamn=Europe/Helsinki
+    Europe/Minsk <+03>-3 LMT=6616,MMT=6600,EET=7200,MSK=10800,CET=3600,CEST*7200,MSD*14400,EEST*10800,+03=10800 xpvs2eB1`]kl1uB2^`o63zgv;5nak14]v=]tA]_Arm83zcgd16yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A^xp17b_A2]_A]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=8
+    Europe/Monaco CET-1CEST,M3.5.0,M10.5.0/3 LMT=1772,PMT=561,WEST*3600,WET=0,WEMT*7200,CEST*7200,CET=3600 |u_a3av11`kaD|{23^po52]d:]g@]lB]h>]vC]s=]kD]i<]qG]g=]`E]b>]iB]rE]l<]j@]tA]_A]_A]iB]u?]tA]j@]iB]j@]iB]u?]tA]j@]iB]u?]_A]_A]j@]iB]_A]_A]j@]tA]iB]u?]_A]_A]j@]tA]iB]hDic9rue14yj>ak>egF]v=]tA]_AupAem@^r?6zir]15y^AetA]j@]tA]_A]_A]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Moscow MSK-3 LMT=9017,MMT=9017,MST*12679,MMT=9079,MDST*16279,MSD*14400,MSK=10800,+05*18000,EET=7200,EEST*10800,MSK=14400 tpvs2tt11`y^d1tt13|`_1vr12_v@vr1|m>vr14d^:vr12{bHvr1rw25nf46]lp1zb37]i?bw26bd_18aie8zugs15yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA^_A9b_A8^m:6zn65]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=:ysw3
+    Europe/Nicosia=Asia/Nicosia
+    Europe/Oslo CET-1CEST,M3.5.0,M10.5.0/3 LMT=2580,CEST*7200,CET=3600 |exc3yO2bfyF1ue<]anIidi2]v=]tA]_A]_A]_A]_A]pi>]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]hD]v=]`o?]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Paris CET-1CEST,M3.5.0,M10.5.0/3 LMT=561,PMT=561,WEST*3600,WET=0,CET=3600,CEST*7200,WEMT*7200 |dv_3|{21`fiE|{23^fq52]d:]g@]lB]h>]vC]s=]kD]i<]qG]g=]`E]b>]iB]rE]l<]j@]tA]_A]_A]iB]u?]tA]j@]iB]j@]iB]u?]tA]j@]iB]u?]_A]_A]j@]iB]_A]_A]j@]tA]iB]u?]_A]_A]j@]tA]iB]hDic9ni:5jon24]v=]tA]_Arl=6ba42em@^r?4zir]15y^AetA]j@]tA]_A]_A]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Podgorica=Europe/Belgrade
+    Europe/Prague=Europe/Bratislava
+    Europe/Riga EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=5794,RMT=5794,LST*9394,EET=7200,MSK=10800,CET=3600,CEST*7200,MSD*14400,EEST*10800 xpvs2{h11hz{e1{h12_k>{h1_lB{h1_v4{h1xrk7{h13^md?4zzN6nxj15]v=]tA]_A]_Av]14vq]d17yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A8b_A3]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_Aa_A]sC]k>]sC]k>]hDrce13
+    Europe/Rome CET-1CEST,M3.5.0,M10.5.0/3 LMT=2996,RMT=2996,CEST*7200,CET=3600 |pwe2yB1^tuL3^kbH2ya;a_AyaAa]?yuCas=ygDau?y^Aax`Eeon2]v=]tA]_A]r?]lBun?ebA]^Cu_?]^Cev=]hDutxByv;a|F]b;]|F]b;]qG]b;]|F]b;]gF]w;]|F]w;]|F]b;]gF]w;]|F]b;]|F]b;]gF]w;]|F]w;]gF]w;etA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Samara <+04>-4 LMT=12020,+03=10800,+04=14400,+05*18000,+04*14400,+03*10800 ^|^^41rtt;2zugs13yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A4b_A1]_A]tA^_A5a_A^|12v_?3]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC^k>4bhD1^v=2
+    Europe/San_Marino=Europe/Rome
+    Europe/Sarajevo CET-1CEST,M3.5.0,M10.5.0/3 LMT=4420,CET=3600,CEST*7200 xo_x2ys21^zfz12isq1]v=]tA]_A]_A]_A]r?]{ae1]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Saratov <+04>-4 LMT=11058,+03=10800,+05*18000,+04=14400,+04*14400 ^|^^41rtt;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A^_A4b_A1]_A]_A]_A]tA^_A3z`_14b_A1]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=3ysw3ace2
+    Europe/Simferopol MSK-3 LMT=8184,SMT=8160,EET=7200,MSK=10800,CET=3600,CEST*7200,MSD*14400,EEST*10800,MSK=14400 tpvs2un21`]kl1mo22b`o63zab<5ng_14]v=]tA]_ArM3zvnd16yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A^eJ2btx17]_A]_A]_A]_Are36fv=3]_A]_AusAisCbk>7^sC2]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sCzj>8vrC3
+    Europe/Skopje CET-1CEST,M3.5.0,M10.5.0/3 LMT=5144,CET=3600,CEST*7200 xo_x2e]21^zfz12isq1]v=]tA]_A]_A]_A]r?]{ae1]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Sofia EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=5596,IMT=7016,EET=7200,CET=3600,CEST*7200,EEST*10800 xpvs2ao11`r{?u52jzep13^v=4]tA]_A]_Ab_A2j_ia15abAypAam@ypAej@usAij@]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tAu^Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^AatAyrCbc62
+    Europe/Stockholm CET-1CEST,M3.5.0,M10.5.0/3 LMT=4332,SET=3614,CET=3600,CEST*7200 xitr2qv21`_lF_m32^kmA3a^=ew{`2]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Tallinn EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=5940,TMT=5940,CEST*7200,CET=3600,EET=7200,MSK=10800,MSD*14400,EEST*10800 xpvs2id11`_ue1id13jx62]k>v|J1|v{1id14^tpD5z{b12ntc13]v=]tA]_Ar`@5zp_d16yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A7b_A4]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>asC]k>]hDr`l24
+    Europe/Tirane CET-1CEST,M3.5.0,M10.5.0/3 LMT=4760,CET=3600,CEST*7200 xvbx3ei21bzfL2eln2]v=]a1uud^1ya>avCyj>a|Cyj>ahDyu=aeDyx=aeDyx=aeDyj>aaCyj>ahDyj>alByn?abAe_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Tiraspol=Europe/Chisinau
+    Europe/Ulyanovsk <+04>-4 LMT=11616,+03=10800,+05*18000,+04=14400,+04*14400,+03*10800,+02=7200 ^|^^41rtt;3zugs12yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A4b_A1]_A]tA^_A5b_A6^m:1zn64]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=3ysw3aom1
+    Europe/Uzhgorod=Europe/Kiev
+    Europe/Vaduz CET-1CEST,M3.5.0,M10.5.0/3 LMT=2284,CEST*7200,CET=3600 |cdc3af12bvco11]k>]sC]k>arbf1]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Vatican=Europe/Rome
+    Europe/Vienna CET-1CEST,M3.5.0,M10.5.0/3 LMT=3921,CEST*7200,CET=3600 xe|a3lc32^gsH1ah>elB]k>]sC]k>]br1]`?]izD]pu2]v=]tA]_A]_A]_A]N]j_1]m@]|@]_A]iB]u?uxs^1yi@i_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Vilnius EET-2EEST,M3.5.0/3,M10.5.0/4 LMT=6076,WMT=5040,KMT=5736,CET=3600,EET=7200,MSK=10800,CEST*7200,MSD*14400,EEST*10800 xpvs2a`11`{od1m`22`y{2uj13byI4yg8bocE5vkN6nmk13]v=]tA]_Ard;5zldd17yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A]_A]_A^_A8b_A4]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]sC]k>]sCbk>6^sC3]k>^hD4rni34
+    Europe/Volgograd MSK-3 LMT=10660,+03=10800,+04=14400,+05*18000,MSD*14400,MSK=10800,MSK=14400 tip^4i41^gc;2zugs13yaAa_AyaAa_AyaAabAe_A]_A]_A]_A]_A]_A]_A^_A4b_A5]_A]_A]_A]tA^_A2z`_14b_A5]_A]_A]_A]_A]_A]_A]tA]sC]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD]v=]hD]v=]hD]v=]hD]k>]sC]k>]sC]k>]hD^v=6ysw3bbf42yag2
+    Europe/Warsaw CET-1CEST,M3.5.0,M10.5.0/3 LMT=5040,WMT=5040,CEST*7200,CET=3600,EEST*10800,EET=7200 xpvs2m`21`r_c1m`23^gI2ah>elB]k>]sC^k>5zuC4]k>vsy23jlgC2]wm2]v=]tA]_AydAyiCyjAai?em@]pC]k>]iB]u?]tA]j@ylc8]b;]_A]_A]|F]w;]_A]_A]gF]w;]gF]w;]gF]w;]|F]b;]ni=]j@]tA]_A]_A]_A]tA]j@]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_Aa_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Zagreb CET-1CEST,M3.5.0,M10.5.0/3 LMT=3832,CET=3600,CEST*7200 xo_x2ef31^zfz12isq1]v=]tA]_A]_A]_A]r?]{ae1]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA]_A]_A]_A]_A]_A]_A]_A]_A]_A]_A]tA
+    Europe/Zaporozhye=Europe/Kiev
+    Europe/Zurich=Europe/Busingen
+    Factory <-00>0 -00=0
+    GB=Europe/Belfast
+    GB-Eire=Europe/Belfast
+    GMT=Etc/GMT
+    GMT+0=Etc/GMT
+    GMT-0=Etc/GMT
+    GMT0=Etc/GMT
+    Greenwich=Etc/GMT
+    HST HST10 LMT=-37886,HST=-37800,HDT*-34200,HWT*-34200,HPT*-34200,HST=-36000 xs{d3{w11xzyd1eu12c]2eu1|qg9eu13jdu34ph4eu11duv1eu15
+    Hongkong=Asia/Hong_Kong
+    Iceland=Africa/Abidjan
+    Indian/Antananarivo EAT-3 LMT=11404,EAT=10800,EAST*14400 p]mu3qz21^zqj12]n8
+    Indian/Chagos <+06>-6 LMT=17380,+05=18000,+06=21600 l_sp3iC1^nd|22
+    Indian/Christmas <+07>-7 LMT=25372,+07=25200 `b{c3ah31
+    Indian/Cocos <+0630>-6:30 LMT=23260,+0630=23400 dkci3qy11
+    Indian/Comoro EAT-3 LMT=10384,EAT=10800 t]mu3]=1
+    Indian/Kerguelen <+05>-5 -00=0,+05=18000 ^ns^51
+    Indian/Mahe <+04>-4 LMT=13308,+04=14400 p_sp3a_11
+    Indian/Maldives <+05>-5 LMT=17640,MMT=17640,+05=18000 lpvs2e;1`fpr2e;2
+    Indian/Mauritius <+04>-4 LMT=13800,+05*18000,+04=14400 p_sp3uB2^q_n21yb?iriKyj>
+    Indian/Mayotte EAT-3 LMT=10856,EAT=10800 p]mu3uk31
+    Indian/Reunion <+04>-4 LMT=13312,+04=14400 pcju3]_11
+    Iran=Asia/Tehran
+    Israel=Asia/Jerusalem
+    Jamaica=America/Jamaica
+    Japan=Asia/Tokyo
+    Kwajalein <+12>-12 LMT=40160,+11=39600,+10=36000,+09=32400,-12=-43200,+12=43200 pqej3]|21btmc12bjn43bp^31vgkK4z^oI5
+    Libya=Africa/Tripoli
+    MET=CET
+    MST=America/Phoenix
+    MST7MDT MST7MDT,M3.2.0,M11.1.0 MST=-25200,MDT*-21600 bbt|31yrCak>yrCagxGyoy3a{_Gy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    Mexico/BajaNorte=America/Ensenada
+    Mexico/BajaSur=America/Mazatlan
+    Mexico/General=America/Mexico_City
+    NZ=Antarctica/South_Pole
+    NZ-CHAT <+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45 LMT=44028,+1215=44100,+1345*49500,+1245=45900 lhxg2qs21`boo2iq23jlxN2]m:]|F]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]gF]w;]gF]w;]gF]w;]gF]w;]gF]l<]gF]w;]hD]`?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]iB]u?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]^C]`?]^C]`?]^C]u?]iB]u?]iB]u?]iB]u?]iB
+    Navajo=America/Denver
+    PRC=Asia/Chongqing
+    PST8PDT PST8PDT,M3.2.0,M11.1.0 PST=-28800,PDT*-25200 fbt|31yrCak>yrCagxGyoy3a{_Gy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAa_Ay^Aa_Ay^Aao6ynKab;y{Fa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^Aa_AysAaj@ysAa_Ay^Aa_Ay^Aa_Ay^Aa`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?y]Ca`?yrCak>yrCak>yrCa`?y]Ca`?y]Ca`?yrCak>yrCak>yrCal<
+    Pacific/Apia <+13>-13 LMT=45184,LMT=-41216,-1130=-41400,-10*-36000,-11=-39600,+13=46800,+14*50400 lzba3mo11`cvCmo12`ltf1eu14^r|]23iqA]j@n_96nq85]_A]tA]j@]tA]j@]tA]j@]tA]j@]tA]j@]tA]_A]tA]j@]tA]j@]tA
+    Pacific/Auckland=Antarctica/South_Pole
+    Pacific/Bougainville <+11>-11 LMT=37336,PMMT=35312,+10=36000,+09=32400,+11=39600 tovs2uc21dr^@mE2^fwo13anh3bvcg24
+    Pacific/Chatham=NZ-CHAT
+    Pacific/Chuuk <+10>-10 LMT=-49972,LMT=36428,+10=36000,+09=32400 tbhn1a`31`lzx1a`32bts>3amq4yysGajq4
+    Pacific/Easter=Chile/EasterIsland
+    Pacific/Efate <+11>-11 LMT=40396,+12*43200,+11=39600 ph_v3qt22^`f_21]c9axa:y^Aa_Ay^AatAyi@atAy^Aa_Ay^Aa_Ay^Aa_Ay^Aa_Ay^AatAya;apIym8
+    Pacific/Enderbury <+13>-13 -00=0,-12=-43200,-11=-39600,+13=46800 ^`mq41n_^j12zbg@3
+    Pacific/Fakaofo <+13>-13 LMT=-41096,-11=-39600,+13=46800 ltej3uk11^qus32
+    Pacific/Fiji <+12>-12 LMT=42944,+13*46800,+12=43200 pz`z3]82fswu21]b;]qG]m:]^k:]b;]sC]l<]rE]n8]pI]n8]eJyx7azJ]d7]zJ]d7]oK]o6]oK]o6]oK]o6]dL]z5]b]1]q2
+    Pacific/Funafuti <+12>-12 LMT=43012,+12=43200 pqej3y51
+    Pacific/Galapagos <-06>6 LMT=-21504,-05=-18000,-05*-18000,-06=-21600 tzhj4mj31^hxw13bni72yk6
+    Pacific/Gambier <-09>9 LMT=-32388,-09=-32400 `]xv3am31
+    Pacific/Guadalcanal <+11>-11 LMT=38388,+11=39600 tzwv3yb11
+    Pacific/Guam ChST-10 LMT=-51660,LMT=34740,GST=36000,+09=32400,GDT*39600,ChST=36000 xbhn1id11`lzx1id12^xvh13aiw2bi{?4yns1ao^7s_m1y1iv=yn6agFyk<arEyk<a`k2yn6a_j2{d8y1a|Fyv;zn{H5
+    Pacific/Honolulu=HST
+    Pacific/Johnston=HST
+    Pacific/Kanton=Pacific/Enderbury
+    Pacific/Kiritimati <+14>-14 LMT=-37760,-1040=-38400,-10=-36000,+14=50400 htej3]t11`keq2]h22^cg@3
+    Pacific/Kosrae <+11>-11 LMT=-47284,LMT=39116,+11=39600,+09=32400,+10=36000,+12=43200 tbhn1a?1`lzx1a?2^ts>3emq4vlbC4bjn43bjq42vmxI5ypfO
+    Pacific/Kwajalein=Kwajalein
+    Pacific/Majuro <+12>-12 LMT=41088,+11=39600,+09=32400,+10=36000,+12=43200 pqej3]_21bts>2emq4vlbC3bjn42b{]31v|kK4
+    Pacific/Marquesas <-0930>9:30 LMT=-33480,-0930=-34200 d]xv3u^11
+    Pacific/Midway SST11 LMT=-42568,-11=-39600,-10*-36000,SST=-39600 ltej3uy21^sfx12zm83
+    Pacific/Nauru <+12>-12 LMT=40060,+1130=41400,+09=32400,+12=43200 pvs_4a_31`eaGeu12isd3|lu`1eu13
+    Pacific/Niue <-11>11 LMT=-40780,-1120=-40800,-11=-39600 l`sa5ya11`ym<mb12
+    Pacific/Norfolk <+11>-11<+12>,M10.1.0,M4.1.0/3 LMT=40312,+1112=40320,+1130=41400,+1230*45000,+11=39600 pqej3ew21`_mr1]w22hqlIeu13_w;eu1`{jh1eu14z^]44
+    Pacific/Noumea <+11>-11 LMT=39948,+12*43200,+11=39600 ph_v3qb32bfmc21y{7abJy^8ib]C]n8
+    Pacific/Pago_Pago SST11 LMT=45432,LMT=-40968,SST=-39600 lzba3ug11`cvCug12
+    Pacific/Palau <+09>-9 LMT=-54124,LMT=32276,+09=32400 |bhn1y31`lzx1y32
+    Pacific/Pitcairn <-08>8 LMT=-31220,-0830=-30600,-08=-28800 `tej3qh21`hae3eu12
+    Pacific/Pohnpei <+11>-11 LMT=-48428,LMT=37972,+11=39600,+09=32400,+10=36000 tbhn1yo11`lzx1yo12^ts>3emq4vlbC4bjn43bjq42
+    Pacific/Ponape=Pacific/Guadalcanal
+    Pacific/Port_Moresby <+10>-10 LMT=35320,PMMT=35312,+10=36000 xovs2eE1`r^@mE2
+    Pacific/Rarotonga <-10>10 LMT=48056,LMT=-38344,-1030=-37800,-10=-36000,-0930*-34200 hxbi3ef21`emu1ef22`vyKeu14|l:eu13agF{v;eu1agF{v;eu1agF{k<eu1agF{v;eu1agF{v;eu1agF{v;eu1agF{v;eu1agF{v;eu1agF{k<eu1agF{v;eu1agF{v;eu1agF{v;eu1
+    Pacific/Saipan ChST-10 LMT=-51420,LMT=34980,+09=32400,GDT*39600,GST=36000,ChST=36000 xbhn1yO1`lzx1yO2bbok14bk]@3yns1ao^7s_m1y1iv=yn6agFyk<arEyk<a`k2yn6a_j2{d8y1a|Fyv;zn{H5
+    Pacific/Samoa=Pacific/Pago_Pago
+    Pacific/Tahiti <-10>10 LMT=-35896,-10=-36000 d]xv3ej31
+    Pacific/Tarawa <+12>-12 LMT=41524,+12=43200 pqej3iq11
+    Pacific/Tongatapu <+13>-13 LMT=44352,+1220=44400,+13=46800,+14*50400 lz_z4mi21`ei@]h22fglf13]i?]rEyx7aeJyx7a|v?]o6
+    Pacific/Truk=Pacific/Port_Moresby
+    Pacific/Wake <+12>-12 LMT=39988,+12=43200 pqej3ia31
+    Pacific/Wallis <+12>-12 LMT=44120,+12=43200 lqej3up21
+    Pacific/Yap=Pacific/Port_Moresby
+    Poland=Europe/Warsaw
+    Portugal=Europe/Lisbon
+    ROC=Asia/Taipei
+    ROK=Asia/Seoul
+    Singapore=Asia/Singapore
+    Turkey=Asia/Istanbul
+    UCT=Etc/UCT
+    US/Alaska=America/Anchorage
+    US/Aleutian=America/Adak
+    US/Arizona=America/Phoenix
+    US/Central=America/Chicago
+    US/East-Indiana=America/Fort_Wayne
+    US/Eastern=America/New_York
+    US/Hawaii=HST
+    US/Indiana-Starke=America/Indiana/Knox
+    US/Michigan=America/Detroit
+    US/Mountain=America/Denver
+    US/Pacific=America/Los_Angeles
+    US/Samoa=Pacific/Pago_Pago
+    UTC=Etc/UCT
+    Universal=Etc/UCT
+    W-SU=Europe/Moscow
+    WET=Europe/Lisbon
+    Zulu=Etc/UCT
+    """

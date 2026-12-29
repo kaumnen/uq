@@ -1,4 +1,4 @@
-/// Time zones, read from the system's zoneinfo files.
+/// Time zones, read from the system's zoneinfo files, or from `ZONE_TABLE` where there are none.
 namespace uq
 
 /// indexes in `Zones`
@@ -13,6 +13,9 @@ priv const ZONE_DIRS: [str; 4] = [
 
 /// the last place to look, there when Go is installed on a GitHub machine
 priv const GO_ROOT: str = "/opt/hostedtoolcache/go/1.27.5/x64"
+
+/// hours since 1970, `ZONE_TABLE` counts from here
+priv const ZONE_START: i64 = -1_500_000
 
 /// Go reads no zone files over 10 MB
 priv const ZONE_MAX: u64 = 10 << 20
@@ -82,7 +85,6 @@ pub fn Zones.load(mut z: Zones, name: [u8]) -> u32
     let own: str = zone_env("ZONEINFO")? ?? ""
     let found: Option<Zone> = if own == "" { .None } else { zone_read(own, id) }
     if found is .None { found = zone_find(id, ZONE_DIRS)? }
-    if found is .None && std.os.target() is .Windows { fail Unsupported { what: "time zone names on Windows without $$ZONEINFO" } }
     let .Some(zone) = found else { fail Bad { msg: "unknown time zone '$id'" } }
     z.list.push(move zone)
     (z.list.len() - 1).to_u32()
@@ -118,7 +120,66 @@ priv fn zone_find(id: str, dirs: [str]) -> Option<Zone>
     }
     let set: str = zone_env("GOROOT")? ?? ""
     let root: str = if set == "" { GO_ROOT } else { set }
-    zone_read("$root/lib/time/zoneinfo.zip", id)
+    let zone: Option<Zone> = zone_read("$root/lib/time/zoneinfo.zip", id)
+    if zone is .Some(_) { zone } else { zone_known(id, id, zone_today()) }
+}
+
+priv fn zone_today() -> i64 needs { std.sys.Clock } { std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000) }
+
+/// The line for `name` in `ZONE_TABLE`.
+priv fn zone_known(id: str, name: [u8], now: i64) -> Option<Zone> {
+    let all: [u8] = ZONE_TABLE
+    let n: u64 = name.len
+    if std.bytes.find_byte2(name, 0, n, ' ', '=') < n { return .None }
+    let at: u64 = 0
+    while at < all.len {
+        let from: u64 = at
+        let to: u64 = std.bytes.next_line(all, mut at)
+        let line: [u8] = all[from..to]
+        if n >= line.len || !line[..n].eq(name) { continue }
+        if line[n] == '=' { return zone_known(id, line[n + 1..], now) }
+        if line[n] == ' ' { return .Some(zone_unpack(id, line[n + 1..], now)) }
+    }
+    .None
+}
+
+priv fn zone_unpack(id: str, line: [u8], now: i64) -> Zone {
+    let rule_end: u64 = std.bytes.find_byte(line, 0, line.len, ' ')
+    let end: u64 = std.bytes.find_byte(line, rule_end + 1, line.len, ' ')
+    let kinds: Vec<ZoneKind> = []
+    let at: u64 = rule_end
+    while at < end {
+        let name: u64 = at + 1
+        let name_end: u64 = std.bytes.find_byte2(line, name, end, '=', '*')
+        at = std.bytes.find_byte(line, name_end, end, ',')
+        let neg: bool = line[name_end + 1] == '-'
+        let offset: i64 = 0
+        for i in name_end + (if neg { 2 } else { 1 })..at { offset = offset * 10 + (line[i] - '0').to_i64() }
+        kinds.push(ZoneKind { name, name_end, offset: if neg { - offset } else { offset }, summer: line[name_end] == '*' })
+    }
+    let changes: Vec<ZoneChange> = []
+    let hour: i64 = ZONE_START
+    let last: u64 = 0
+    let before: u64 = 0
+    at = end + 1
+    while at < line.len {
+        let v: u32 = re_number(line, mut at)
+        hour += (v >> 2).to_i64()
+        let rest: i64 = if v & 2 != 0 { re_number(line, mut at).to_i64() } else { 0 }
+        let kind: u64 = if v & 1 != 0 { re_number(line, mut at).to_u64() } else { before }
+        changes.push(ZoneChange { at: hour * 3600 + rest, kind })
+        before = last
+        last = kind
+    }
+    zone_ready(Zone { id: id.clone(), data: std.slice.to_vec(line), kinds: move kinds, changes: move changes, rule_end }, now)
+}
+
+/// Fills in what is left.
+priv fn zone_ready(move z: Zone, now: i64) -> Zone {
+    if z.changes.len() == 0 { z.changes.push(ZoneChange { at: std.i64.MIN, kind: 0 }) }
+    let span: Option<ZoneSpan> = zone_now(z, now)
+    if span is .Some(s) { z.now = s }
+    z
 }
 
 /// `dir` can also be a zip file. Go goes on with the next place whatever is wrong with a file.
@@ -129,7 +190,7 @@ priv fn zone_read(dir: str, id: str) -> Option<Zone> needs { std.sys.Fs, std.sys
         std.sys.IoError { .. } => return .None
     }
     if zip { data = zone_unzip(data.view_of(), id)? }
-    zone_parse(id, move data, std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000))
+    zone_parse(id, move data, zone_today())
 }
 
 /// A file in a zip without compression.
@@ -229,14 +290,10 @@ priv fn zone_parse(id: str, move data: Vec<u8>, now: i64) -> Option<Zone> {
         if k >= c.kind { return .None }
         changes.push(ZoneChange { at: when, kind: k })
     }
-    if c.change == 0 { changes.push(ZoneChange { at: std.i64.MIN, kind: 0 }) }
     let ruled: bool = b.len > end + 2 && b[end] == '\n' && b[b.len - 1] == '\n'
     let rule: u64 = if ruled { end + 1 } else { 0 }
     let rule_end: u64 = if ruled { b.len - 1 } else { 0 }
-    let z: Zone = Zone { id: id.clone(), data: move data, kinds: move kinds, changes: move changes, rule, rule_end }
-    let span: Option<ZoneSpan> = zone_now(z, now)
-    if span is .Some(s) { z.now = s }
-    .Some(move z)
+    .Some(zone_ready(Zone { id: id.clone(), data: move data, kinds: move kinds, changes: move changes, rule, rule_end }, now))
 }
 
 priv fn zone_now(z: Zone, now: i64) -> Option<ZoneSpan> {

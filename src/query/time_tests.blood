@@ -119,3 +119,61 @@ test "zones from files" {
         assert shown[3] == "70-01-01 00:19:31.999 LMT +00:19:32"
     }
 }
+
+/// The time in `zone` without any files, `bad` when there is no such zone.
+priv fn time_in(zone: str, unix: f64) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.Malformed, Unsupported } {
+    let z: Zones = Zones.new()
+    let id: u32 = z.load(zone) catch { Bad { .. } => return "bad", _ => ? }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    go_time_from_unix(unix, mut z)?.in_zone(id).format("2006-01-02 15:04:05 MST -07:00:00", z, mut out)
+    out.to_str()?
+}
+
+test "zones without files" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed } {
+        assert time_in("Europe/Oslo", 1768471200.0)? == "2026-01-15 11:00:00 CET +01:00:00"
+        assert time_in("Europe/Oslo", 1698541199.0)? == "2023-10-29 02:59:59 CEST +02:00:00"
+        assert time_in("Europe/Oslo", 1698541200.0)? == "2023-10-29 02:00:00 CET +01:00:00"
+        // by the rule, and before the first change
+        assert time_in("Europe/Oslo", 4118083200.0)? == "2100-07-01 02:00:00 CEST +02:00:00"
+        assert time_in("Europe/Oslo", -3000000000.0)? == "1874-12-07 19:23:00 LMT +00:43:00"
+        // `name=other`
+        assert time_in("Arctic/Longyearbyen", 1768471200.0)? == time_in("Europe/Berlin", 1768471200.0)?
+        assert time_in("Asia/Calcutta", 0.0)? == "1970-01-01 05:30:00 IST +05:30:00"
+        assert time_in("America/St_Johns", 1768471200.0)? == "2026-01-15 06:30:00 NST -03:30:00"
+        // Ramadan, summer time is the normal one here
+        assert time_in("Africa/Casablanca", 1772323200.0)? == "2026-03-01 00:00:00 +00 +00:00:00"
+        assert time_in("Etc/GMT+5", 0.0)? == "1969-12-31 19:00:00 -05 -05:00:00"
+        for name in ["Nope", "Europe", "Europe/Osl", "Europe/Oslo ", "UTC UTC0", "Asia/Calcutta=Asia/Kolkata", "localtime"] {
+            assert time_in(name, 0.0)? == "bad"
+        }
+    }
+}
+
+test "the local zone without files" {
+    let env: std.sys.EnvMap = std.sys.EnvMap.from([("TZ", "Asia/Kolkata")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env), std.sys.Clock.Fixed } {
+        assert time_shown(RFC3339, "2021-07-01T00:00:00+05:30", "0", "MST")? == "IST"
+    }
+}
+
+test "every line of the zone table can be read" {
+    let all: [u8] = ZONE_TABLE
+    let count: u64 = 0
+    let at: u64 = 0
+    while at < all.len {
+        let from: u64 = at
+        let to: u64 = std.bytes.next_line(all, mut at)
+        let end: u64 = std.bytes.find_byte2(all, from, to, ' ', '=')
+        let found: Option<Zone> = zone_known("x", all[from..end], 0)
+        assert found is .Some(_)
+        let .Some(z) = found else { return }
+        assert z.kinds.len() > 0 && z.rule_end > 0
+        for i in 0..z.changes.len() {
+            assert z.changes[i].kind < z.kinds.len() && (i == 0 || z.changes[i - 1].at < z.changes[i].at)
+        }
+        count += 1
+    }
+    assert count > 500
+}

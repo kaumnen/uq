@@ -283,6 +283,8 @@ hsop
 
 A format shows how this moment is written: Monday, 2 January 2006, 15:04:05.
 
+Time zones come from the system. Where it has none, like on Windows and in small containers, uq uses its own list.
+
 ```sh
 uq '.started + "36h"' app.yaml
 uq '.started | tz("Europe/Oslo")' app.yaml

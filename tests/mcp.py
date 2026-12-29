@@ -209,8 +209,8 @@ def tools(s, root):
         ("query", dict(file="app.yaml", expression='load("sub/data.json").a[0]'), "1\n"),
         ("query", dict(file="app.yaml", expression=f'load("{slashes}/sub/data.json").a[0]'), "1\n"),
         *([("query", dict(file=way, expression=".name"), "shop\n") for way in (app.upper(), app.lower(), f"{slashes}/app.yaml", "sub\\..\\app.yaml", app[2:])]
-          if WINDOWS else
-          [("query", dict(text="a: 2026-01-15T10:00:00Z", expression='.a | tz("Europe/Belgrade")'), "2026-01-15T11:00:00+01:00\n")]),
+          if WINDOWS else []),
+        ("query", dict(text="a: 2026-01-15T10:00:00Z", expression='.a | tz("Europe/Belgrade")'), "2026-01-15T11:00:00+01:00\n"),
         ("convert", dict(file="sub/data.json", output_format="yaml"), "a:\n  - 1\n  - 2\n"),
         ("convert", dict(text="a,b\n1,2\n", input_format="csv", output_format="json"), '[\n  {\n    "a": 1,\n    "b": 2\n  }\n]\n'),
         ("convert", dict(text="a: {b: c d}", output_format="shell"), "a_b='c d'\n"),
