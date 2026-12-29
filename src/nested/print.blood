@@ -64,7 +64,7 @@ priv fn put_notes(b: [u8], depth: u64, tight: bool, mut out: std.bytes.Bytes) {
 }
 
 /// The comments above a YAML document, without directives and `---`.
-priv fn put_lead(b: [u8], mut out: std.bytes.Bytes) {
+pub fn put_lead(b: [u8], mut out: std.bytes.Bytes) {
     let from: u64 = out.len()
     let at: u64 = 0
     while at < b.len {
@@ -74,6 +74,13 @@ priv fn put_lead(b: [u8], mut out: std.bytes.Bytes) {
         if line.len > 0 && line[0] == '#' { out.push_bytes(line); out.push_byte('\n') }
         else if line.len == 0 && out.len() > from { out.push_byte('\n') }
     }
+}
+
+/// Where the comments start that are right above the first key and not for the whole file.
+pub fn own_from(b: [u8]) -> u64 {
+    let at: u64 = b.len
+    while at > 1 && !(b[at - 1] == '\n' && b[at - 2] == '\n') { at -= 1 }
+    if at > 1 { at } else { 0 }
 }
 
 priv fn has_gap(b: [u8]) -> bool { std.bytes.find(b, 0, b.len, "\n\n") < b.len }

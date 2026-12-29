@@ -26,13 +26,17 @@ pub fn Eval.write(mut e: Eval, id: u32, how: How, mut out: std.bytes.Bytes)
             // a single value has no comments, only when it is the whole document
             let single: bool = e.kind(id) is .Scalar && (e.t.nodes[id].parent != 0 || e.origin(id).line == 0)
             if how.format == Format.Json || single { json.emit(e.t, e.src.view_of(), id, how.indent, mut out)? }
-            else { json.emit_notes(e.t, e.src.view_of(), id, how.indent, mut out)? }
+            else {
+                let lead: std.bytes.Bytes = std.bytes.Bytes.new()
+                nested.put_lead(e.text(e.origin(id).lead), mut lead)
+                json.emit_notes(e.t, e.src.view_of(), id, how.indent, lead.view_of(), mut out)?
+            }
             if how.colors { add_colors(mut out, from, how.format) }
             return
         }
         .Toml => {
             let from: u64 = out.len()
-            toml.emit(e.t, e.src.view_of(), id, mut out)?
+            toml.emit(e.t, e.src.view_of(), id, e.text(e.origin(id).lead), mut out)?
             if how.colors && !(e.kind(id) is .Scalar) { add_colors(mut out, from, how.format, !(e.kind(id) is .Map)) }
             return
         }

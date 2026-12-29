@@ -141,6 +141,14 @@ EXAMPLES = [
     ('.package.n head_comment = "new"', "n = 1_000\n", "# new\nn = 1_000\n"),
     ('.empty head_comment = "new"', "# foo = 1\n", "# new\n"),
     ('.empty head_comment = ""', "# foo = 1\n", ""),
+    ('.package line_comment = "new"', "[package]\n", "[package]  # new\n"),
+    ('.deps line_comment = "new"', "# gone", "# new"),
+    ('.bin[0] line_comment = "new"', "[[bin]]\nname = 'n'", "[[bin]]  # new\nname = 'n'"),
+    ('.package.authors[1] line_comment = "new"', '    "b",\n', '    "b",  # new\n'),
+    ('.package.authors[0] line_comment = "new"', "# why a", "# new"),
+    ('.package.dep.version line_comment = "new"', "dep = {", "# new\ndep = {"),
+    ('(.package.n | key) head_comment = "new"', "n = 1_000\n", "# new\nn = 1_000\n"),
+    ('.package.n line_comment = "two\\nlines"', "1_000\n", "1_000  # two lines\n"),
     ('(.package | key) = "project"', "[package]", "[project]"),
     ('(.bin | key) = "lib"', "bin", "lib"),
     ('(.deps.a | key) = "z"', "a.", "z."),
@@ -228,6 +236,8 @@ FILES = [
     ]),
     ("[[a]]\nx = 1\n\n# second\n[[a]]\nx = 2\n", '.a[1] head_comment = "new"', "[[a]]\nx = 1\n\n# new\n[[a]]\nx = 2\n"),
     ('[p]\nx = ["a"]\n"*" = ["b"]\n\n[q]\ny = 1\n', ".q.y = 2", '[p]\nx = ["a"]\n"*" = ["b"]\n\n[q]\ny = 2\n'),
+    ("a = 1\n\n# 1\n\n# 2\n[b] # 3\nc = 1\n\n[d]\ne  = 1\n", ".b = 2", "a = 1\n# 1\n# 2\nb = 2\n\n[d]\ne  = 1\n"),
+    ("a = 1\n\n# 1\n\n# 2\n[b] # 3\nc = 1\n\n[d]\ne  = 1\n", '.b = [{"c": 2}]', "a = 1\n\n# 1\n\n# 2\n[[b]]\nc = 2\n\n[d]\ne  = 1\n"),
     ("a = { b = { s = 'x' }, b = { t = 1 } }\n", ".z = 1", "a = { b = { s = 'x' }, b = { t = 1 } }\nz = 1\n"),
 ]
 
@@ -346,9 +356,9 @@ def other_layout(rnd, text):
 
 
 def load(result):
-    """An empty file is an empty map."""
+    """An empty file is an empty map. An hour with one digit gets two in TOML."""
     code, out, _ = result
-    data = None if code else json.loads(out or b"null")
+    data = None if code else json.loads(re.sub(rb"(\d-\d\dT)(?=\d:)", rb"\g<1>0", out) or b"null")
     return {} if data is None else data
 
 

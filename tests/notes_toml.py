@@ -2,7 +2,7 @@
 """Check the comments of TOML files: notes_toml.py BINARY [SECONDS] [SEED]
 
 Random files with comments wherever TOML allows them, also in inline tables. Each comment has to be there once in the TOML, YAML,
-JSONC, Lua and HCL that uq makes of them, above or behind the key or item it was for (blocks in HCL have less room for them). The data has to be the same as without
+JSONC, Lua, HCL and NestedText that uq makes of them, above or behind the key or item it was for (blocks in HCL have less room for them). The data has to be the same as without
 comments, and uq has to leave its own output as it is."""
 import collections, json, os, random, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -85,7 +85,7 @@ class File:
         return out + (self.note("some") + "\n" if self.rnd.random() < .3 else "")
 
 
-SIGN = {"toml": "#", "yaml": "#", "hcl": "#", "jsonc": "//", "lua": "--"}
+SIGN = {"toml": "#", "yaml": "#", "hcl": "#", "jsonc": "//", "lua": "--", "nt": "#"}
 
 
 def misplaced(name, out):
@@ -93,7 +93,7 @@ def misplaced(name, out):
     sign, lines = SIGN[name], out.split("\n")
     for i, line in enumerate(lines):
         for where, key in re.findall(r"(above|behind)_(\w+?)_\d+\.", line):
-            while where == "above" and i < len(lines) - 1 and lines[i].strip(" -\t" if name == "yaml" else None).startswith(sign) or not lines[i].strip():
+            while (where == "above" or name == "nt") and i < len(lines) - 1 and lines[i].strip(" -\t" if name in ("yaml", "nt") else None).startswith(sign) or not lines[i].strip():
                 i += 1
             closed = where == "behind" and name == "toml" and lines[i].strip()[0] in "]}"
             if not closed and not re.search(rf"\b{key}\b", lines[i].split(sign + " ")[0]):
@@ -123,7 +123,7 @@ def check(uq, job):
             why = f"lost {dict(want - got)}, more {dict(got - want)} {err!r}"
         elif name != "hcl" and (bad := list(misplaced(name, out))):
             why = f"not where they were: {bad}"
-        elif name != "hcl" and not same(name, run(uq, ["-p", name, "-o", "json", "."], out.encode())[1], data[1]):
+        elif name not in ("hcl", "nt") and not same(name, run(uq, ["-p", name, "-o", "json", "."], out.encode())[1], data[1]):
             why = "other data"
         elif name == "toml" and write("toml", out, ".")[1].decode() != out:
             why = "not the same again"

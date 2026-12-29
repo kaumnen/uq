@@ -218,12 +218,15 @@ pub fn TomlEdits.note_lines(mut d: TomlEdits, x: Toml, from: u64, to: u64, at: u
 
 /// The comment behind a value or the comma after it, `from` is where those end.
 pub fn TomlEdits.line_note(mut d: TomlEdits, x: Toml, from: u64, old: u32, new: u32) fails { NoWay } {
-    let a: [u8] = x.old.bytes(x.s, x.old.extra(old).line)
+    // tables and items only have a new one in `line`
+    let own: uq.yaml.Text = x.old.extra(old).line
+    if own.len == 0 { own = x.old.margin(old).line; if x.new.extra(new).line.len == 0 { return } }
+    let a: [u8] = x.old.bytes(x.s, own)
     let b: [u8] = x.new.bytes(x.src, x.new.extra(new).line)
     if d.strip || a.eq(b) { return }
     let to: u64 = line_end(x.s, from)
     if x.marks(from, to) != sum_notes(a) { fail NoWay {} }
-    let text: std.bytes.Bytes = toml_line_note(b)?
+    let text: std.bytes.Bytes = toml_line_note(b)
     d.notes = add(take(d.notes, sum_notes(a)), sum_notes(text.view_of()))
     let mark: u64 = x.mark_from(from)
     if x.mark_from(to) == mark {
@@ -238,13 +241,9 @@ pub fn TomlEdits.line_note(mut d: TomlEdits, x: Toml, from: u64, old: u32, new: 
 }
 
 /// A comment behind a value with two spaces before it, or nothing.
-priv fn toml_line_note(b: [u8]) -> std.bytes.Bytes fails { NoWay } {
+priv fn toml_line_note(b: [u8]) -> std.bytes.Bytes {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let line: [u8] = uq.trim(b)
-    if b.len == 0 { return out }
-    if std.bytes.find_byte(line, 0, line.len, '\n') < line.len { fail NoWay {} }
-    out.push_str(if line.starts_with("#") { "  " } else { "  # " })
-    out.push_bytes(line)
+    uq.toml.push_behind(b, mut out)
     out
 }
 
@@ -270,6 +269,7 @@ priv fn toml_note_sums(t: uq.yaml.Tree, s: [u8], id: u32, depth: u32, mut out: V
     let e: uq.yaml.Extra = t.extra(id)
     if e.head.len > 0 { line_sums(t.bytes(s, e.head), mut out) }
     if e.line.len > 0 { line_sums(t.bytes(s, e.line), mut out) }
+    if e.foot.len > 0 { line_sums(t.bytes(s, e.foot), mut out) }
     let k: Kid = toml_first(t, s, id)
     while k.val != 0 { toml_note_sums(t, s, k.val, depth + 1, mut out); k = toml_next(t, s, k) }
 }

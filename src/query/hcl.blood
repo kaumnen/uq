@@ -62,6 +62,9 @@ pub fn Eval.write_hcl(e: Eval, id: u32, colors: bool, mut out: std.bytes.Bytes) 
     }
     w.l.flush()
     if w.crlf { w.l.out = with_crlf(w.l.out.view_of()) }
+    let lead: std.bytes.Bytes = std.bytes.Bytes.new()
+    nested.put_lead(e.text(e.origin(id).lead), mut lead)
+    if lead.len() > 0 { lead.push_bytes(w.l.out.view_of()); w.l.out = lead }
     if colors { paint_hcl(w.l.out.view_of(), mut out) } else { out.push_bytes(w.l.out.view_of()) }
 }
 

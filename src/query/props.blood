@@ -8,6 +8,8 @@ priv struct Prop {
     /// comments before it
     priv note: yaml.Text = yaml.Text {}
     priv has_note: bool = false
+    /// and those below it
+    priv foot: yaml.Text = yaml.Text {}
 }
 
 /// Keys and values in the order they came.
@@ -16,6 +18,10 @@ priv struct Props {
     priv places: Map<Vec<u8>, u32> = Map.new()
     /// comments below the last key
     priv below: yaml.Text = yaml.Text {}
+    /// comments of maps and lists, for the next key that is printed
+    priv waiting: yaml.Text = yaml.Text {}
+    /// the last key that was set
+    priv last: u64 = 0
 }
 
 /// The place of `key` in the list, it gets added when it is new.
@@ -77,9 +83,12 @@ pub fn Eval.write_props(mut e: Eval, id: u32, quote: bool, mut out: std.bytes.By
     let path: std.bytes.Bytes = std.bytes.Bytes.new()
     e.collect_props(mut p, id, 0, quote, mut path)?
     let from: u64 = out.len()
+    // the comment before was below a key
+    let below: bool = false
     for i in 0..p.list.len() {
         let x: Prop = p.list[i]
         if x.key.len == 0 { continue }
+        if below && x.note.len == 0 { out.push_byte('\n') }
         if x.note.len > 0 {
             if out.len() > from { out.push_byte('\n') }
             out.push_bytes(e.text(x.note))
@@ -88,30 +97,11 @@ pub fn Eval.write_props(mut e: Eval, id: u32, quote: bool, mut out: std.bytes.By
         out.push_str(if e.opts.props_between == "" { " = " } else { e.opts.props_between })
         put_prop(e.text(x.value), "", mut out)
         out.push_byte('\n')
+        below = x.foot.len > 0
+        if below { out.push_byte('\n'); out.push_bytes(e.text(x.foot)) }
     }
-    let below: std.bytes.Bytes = std.bytes.Bytes.new()
-    e.end_notes(id, 0, mut below)
-    if below.len() > 0 && out.len() > from { out.push_byte('\n') }
-    out.push_bytes(below.view_of())
-}
-
-/// The comments below the last value in `id`.
-priv fn Eval.end_notes(e: Eval, id: u32, depth: u32, mut out: std.bytes.Bytes) {
-    if depth > 500 || e.kind(id) is .Scalar || e.kind(id) is .Alias { return }
-    let last: u32 = 0
-    let key: u32 = 0
-    let k: u32 = e.first(id)
-    while k != 0 {
-        key = k
-        last = if e.kind(id) is .Map { e.next(k) } else { k }
-        k = e.next(last)
-    }
-    if last != 0 {
-        e.end_notes(last, depth + 1, mut out)
-        if e.kind(last) is .Scalar || e.kind(last) is .Alias { put_hash_lines(e.text(e.t.extra(last).foot), mut out) }
-        if key != last { put_hash_lines(e.text(e.t.extra(key).foot), mut out) }
-    }
-    put_hash_lines(e.text(e.t.extra(id).foot), mut out)
+    // there was no key to put them at
+    for note in [p.waiting, p.below] { out.push_bytes(e.text(note)) }
 }
 
 /// A comment, every line gets a `#` when it has none.
@@ -148,13 +138,14 @@ priv fn Eval.collect_props(mut e: Eval, mut p: Props, id: u32, key: u32, quote: 
     if kind is .Alias {
         let to: u32 = e.t.nodes[id].child
         if to == 0 { fail Unsupported { what: "an alias that points nowhere" } }
+        p.waiting = e.two_notes(p.waiting, e.prop_note(id, key))
         return e.collect_props(mut p, to, 0, quote, mut path)?
     }
     if kind is .Scalar { return e.set_prop(mut p, id, key, quote, path)? }
     if p.places.index_of_slice_opt(path.view_of()) is .Some(i) {
         let at: u64 = p.places.values_view()[i].to_u64()
         p.list[at].note = e.prop_note(id, key)
-    }
+    } else { p.waiting = e.two_notes(p.waiting, e.prop_note(id, key)) }
     let len: u64 = path.len()
     let k: u32 = e.first(id)
     let n: i64 = 0
@@ -169,13 +160,35 @@ priv fn Eval.collect_props(mut e: Eval, mut p: Props, id: u32, key: u32, quote: 
         n += 1
         k = e.next(child)
     }
+    e.prop_foot(mut p, id, key)
+}
+
+/// The comments below a value go to the last key.
+priv fn Eval.prop_foot(mut e: Eval, mut p: Props, id: u32, key: u32) {
+    if e.t.nodes[id].extra == 0 && e.t.nodes[key].extra == 0 { return }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for x in [e.t.extra(id).foot, e.t.extra(key).foot] { put_hash_lines(e.text(x), mut b) }
+    if b.len() == 0 { return }
+    let foot: yaml.Text = e.t.keep(b.view_of())
+    if p.list.len() == 0 { p.below = e.two_notes(p.below, foot) } else { p.list[p.last].foot = e.two_notes(p.list[p.last].foot, foot) }
+}
+
+priv fn Eval.two_notes(mut e: Eval, a: yaml.Text, b: yaml.Text) -> yaml.Text {
+    if a.len == 0 { return b }
+    if b.len == 0 { return a }
+    let all: std.bytes.Bytes = std.bytes.Bytes.new()
+    all.push_bytes(e.text(a))
+    all.push_bytes(e.text(b))
+    e.t.keep(all.view_of())
 }
 
 priv fn Eval.set_prop(mut e: Eval, mut p: Props, id: u32, key: u32, quote: bool, path: std.bytes.Bytes)
     needs { std.sys.Env } fails { Bad, Unsupported } {
     let old: u64 = p.list.len()
     let i: u64 = p.at(path.view_of(), mut e.t)
-    p.list[i].note = e.prop_note(id, key)
+    p.list[i].note = e.two_notes(std.mem.replace(mut p.waiting, yaml.Text {}), e.prop_note(id, key))
+    p.last = i
+    e.prop_foot(mut p, id, key)
     if path.len() == 0 { return }
     let work: i64 = MAX_REF_WORK
     if i < old { e.check_refs(p, p.list[i], mut work)? }

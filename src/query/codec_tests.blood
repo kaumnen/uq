@@ -137,6 +137,17 @@ test "comments in properties" {
     }
 }
 
+test "comments of maps and those above a document" {
+    provide { Sealed } {
+        let doc: str = "# top\n\n# a\na: # a1\n  b: 1 # b1\n  # b2\n\nc: 2\n"
+        assert converted(.Yaml, .Props, doc) == "# top\n\n# a\n# a1\n# b1\na.b = 1\n\n# b2\n\nc = 2\n"
+        assert converted(.Yaml, .Jsonc, doc) ==
+            "// top\n\n{\n  // a\n  \"a\": { // a1\n    \"b\": 1 // b1\n    // b2\n  },\n  \"c\": 2\n}\n"
+        assert converted(.Yaml, .Hcl, "# a\na: 1\n") == "# a\na = 1\n"
+        assert converted(.Yaml, .Lua, "# a\na: 1\n") == "return {\n\t-- a\n\t[\"a\"] = 1;\n};\n"
+    }
+}
+
 test "properties with many keys" {
     provide { Sealed } {
         let props: str = ""

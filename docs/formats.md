@@ -19,7 +19,7 @@ uq picks the format by the name of the first file and prints the same one. `-p` 
 | [base64 and URI](#base64-and-uri) | `base64`, `base64url`, `uri` | | ✓ | ✓ | | |
 | [shell](#shell) | `shell`, `s` | | | ✓ | | |
 
-- **comments**: they are still there when uq writes the same format.
+- **comments**: they are still there when uq writes the same format, or another one with a ✓. Where a format has no place for one behind a value, it goes above.
 - **exact edits**: `-i` changes only what it has to, see [Editing a file](#editing-a-file). In the other formats it writes the whole file again.
 
 Null is an empty value in CSV, XML, INI, NestedText, properties and shell. TOML leaves the key out.

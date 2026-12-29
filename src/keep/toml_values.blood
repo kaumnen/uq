@@ -41,6 +41,8 @@ pub fn TomlEdits.value(mut d: TomlEdits, x: Toml, id: u32, old: u32, new: u32) f
         d.notes = mark.2
         d.depth = mark.3
     }
+    // what is around it has a place for them
+    if !d.lifts && !d.strip && uq.toml.has_lifted(x.new, new) { fail NoWay {} }
     d.notes = take(d.notes, x.marks(from, to))
     let line: u64 = std.num.max(d.line_of(x.s, from), x.start)
     let text: std.bytes.Bytes = d.value_text(x, new, id, x.is_single(id) ?? false, x.s.view_of()[line..skip_blanks(x.s, line)])?
@@ -73,9 +75,7 @@ pub fn TomlEdits.value_text(mut d: TomlEdits, x: Toml, id: u32, like: u32, singl
         // a list that is new in its place has its comments where they were
         if like == 0 && !d.strip && uq.toml.has_notes(x.new, id) { d.emit_new(x, id, single, indent, mut out)?; return out }
         let long: bool = was.len > 0 && was[0] == '[' && toml_has_break(was, 0, was.len)
-        let c: u32 = n.child
-        while c != 0 && !long { long = !d.strip && x.new.extra(c).head.len > 0; c = x.new.nodes[c].next }
-        if long { return d.long_array(x, id, like, single, indent)? }
+        if long || !d.strip && uq.toml.has_notes(x.new, id) { return d.long_array(x, id, like, single, indent)? }
     }
     if !is_list(n) && was.len >= 6 && uq.toml.tag_of(x.new, x.src, n) == uq.yaml.TAG_STR {
         if (was[0] == '"' || was[0] == '\'') && was[1] == was[0] && was[2] == was[0] {
@@ -276,9 +276,14 @@ priv fn TomlEdits.cell(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>, i: 
             let put: uq.yaml.Text = d.k.put(out.view_of())
             d.k.replace(x.s, e.at, x.spans.name(e.from).end, put, VALUE)
         }
-        if !d.strip { d.pair_notes(x, if i == 0 { x.old.nodes[id].pos.to_u64() } else { cells[i - 1].after }, c, old.val, new.val)? }
+        if !d.strip && !d.lifts { d.pair_notes(x, if i == 0 { x.old.nodes[id].pos.to_u64() } else { cells[i - 1].after }, c, old.val, new.val)? }
     } else if !d.strip && !x.old.bytes(x.s, x.old.extra(old.val).head).eq(x.new.bytes(x.src, x.new.extra(new.val).head)) {
         d.cell_note(x, if i == 0 { x.old.nodes[id].pos.to_u64() } else { cells[i - 1].after }, c, old.val, new.val)?
+    }
+    if new.key == 0 && !d.strip && x.new.extra(new.val).line.len > 0 {
+        let rest: u64 = skip_blanks(x.s, c.after)
+        if !is_line_end(x.s, rest) && x.s[rest] != '#' { fail NoWay {} }
+        d.line_note(x, c.after, old.val, new.val)?
     }
     d.value(x, c.val, old.val, new.val)?
 }
@@ -341,7 +346,7 @@ priv fn TomlEdits.new_piece(mut d: TomlEdits, x: Toml, id: u32, cells: Vec<Cell>
         if cells.len() > 0 && starts_line(x.s, cells[0].at) { indent = x.s.view_of()[line_start(x.s, cells[0].at)..cells[0].at] }
         if !d.strip {
             p.above = toml_note_lines(x.new, x.src, new.val, indent)
-            p.note = toml_line_note(x.new.bytes(x.src, x.new.extra(new.val).line))?
+            p.note = toml_line_note(x.new.bytes(x.src, x.new.extra(new.val).line))
             d.notes = add(d.notes, add(sum_notes(p.above.view_of()), sum_notes(p.note.view_of())))
         }
     } else {

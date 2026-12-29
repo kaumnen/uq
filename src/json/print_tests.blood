@@ -57,7 +57,7 @@ priv fn again(input: [u8], indent: u32) -> str {
     let r: Reader = Reader.new(0)
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     try {
-        while r.next(input, mut t)? is .Some(id) { emit_notes(t, input, id, indent, mut out)? }
+        while r.next(input, mut t)? is .Some(id) { emit_notes(t, input, id, indent, "", mut out)? }
     } catch {
         uq.Bad { .. } => { out.push_str("bad") }
         uq.Unsupported { .. } => { out.push_str("unsupported") }

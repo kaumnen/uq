@@ -22,6 +22,7 @@ pub fn move_notes(mut t: uq.yaml.Tree, src: [u8], root: u32) {
         }
         // those below a header are above its key
         let m: uq.yaml.Margin = t.margin(id)
+        if t.extra(id).margin != 0 { t.set_margin(id, uq.yaml.Margin { noted: m.noted }) }
         let below: uq.yaml.Text = if map && !m.noted && id != root { uq.yaml.Text {} } else { without_gaps(mut t, src, m.below) }
         let x: uq.yaml.Extra = t.extra(id)
         let to: u32 = if last == 0 || id == root { id } else { last }
@@ -30,6 +31,32 @@ pub fn move_notes(mut t: uq.yaml.Tree, src: [u8], root: u32) {
         if below.len == 0 { continue }
         t.set_extra(id, uq.yaml.Extra { foot: uq.yaml.Text {}, ..x })
         t.set_extra(to, uq.yaml.Extra { foot: below, ..t.extra(to) })
+    }
+}
+
+/// Comments of keys go to their values, where the edits of a TOML file look for them.
+pub fn keys_to_values(mut t: uq.yaml.Tree, src: [u8], root: u32) {
+    if t.extras.len() == 1 { return }
+    let todo: Vec<u32> = [root]
+    while todo.len() > 0 {
+        let id: u32 = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        let map: bool = is_map(t, id)
+        let k: u32 = t.nodes[id].child
+        while k != 0 {
+            let v: u32 = if map { t.nodes[k].next } else { k }
+            if map && count_notes(t, k) > 0 {
+                let x: uq.yaml.Extra = t.extra(k)
+                let y: uq.yaml.Extra = t.extra(v)
+                y.head = joined_notes(mut t, src, x.head, y.head, '\n')
+                y.line = joined_notes(mut t, src, x.line, y.line, ' ')
+                y.foot = joined_notes(mut t, src, y.foot, x.foot, '\n')
+                t.set_extra(v, y)
+                t.set_extra(k, uq.yaml.Extra { head: uq.yaml.Text {}, line: uq.yaml.Text {}, foot: uq.yaml.Text {}, ..x })
+            }
+            if t.nodes[v].child != 0 && !(t.nodes[v].kind is .Alias) { todo.push(v) }
+            k = t.nodes[v].next
+        }
     }
 }
 

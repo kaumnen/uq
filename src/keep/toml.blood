@@ -105,6 +105,8 @@ pub struct TomlEdits {
     priv notes: u64 = 0
     /// the expression removed all comments
     priv strip: bool = false
+    /// the comments in the inline table that is changed are above it
+    priv lifts: bool = false
     priv depth: u32 = 0
     /// a place in the file and where its line starts
     priv seen: u64 = 0

@@ -184,13 +184,17 @@ pub fn TomlEdits.table(mut d: TomlEdits, x: Toml, at: u32, old: u32, new: u32) f
             // uq reads keys with a star in its own way
             if !toml_alike(x.old, x.s, a[j].val, x.new, x.src, b[i].val, true, 0) { fail NoWay {} }
             from[i] = SAME
-        } else if !x.fits(spots[j], b[i].val) { from[i] = NOWHERE; continue }
+        } else if !x.fits(spots[j], b[i].val) {
+            // it is written again with its comments
+            d.drop(x, spots[j], true)
+            from[i] = NOWHERE
+        }
         stays[j] = true
     }
     for j in 0..a.len() {
         if stays[j] { continue }
         if spots[j] == 0 { fail NoWay {} }
-        d.drop(x, spots[j])
+        d.drop(x, spots[j], false)
     }
     let still: Vec<bool> = std.Vec.filled(b.len(), false)
     for pairs in [true, false] {
@@ -236,7 +240,7 @@ pub fn TomlEdits.table(mut d: TomlEdits, x: Toml, at: u32, old: u32, new: u32) f
     }
     if fresh.len() > 0 { d.first_pairs(x, at, new, fresh) }
     else if b.len() == 0 && a.len() > 0 { d.empty_table(x, at, new) }
-    else if x.spot(at).kind == SpotKind.Table && x.spot(at).entry == NOWHERE && x.new.extra(new).head.len > 0 && at != 0 && !d.strip {
+    else if x.spot(at).kind == SpotKind.Table && x.spot(at).entry == NOWHERE && x.new.extra(new).head.len + x.new.extra(new).line.len > 0 && at != 0 && !d.strip {
         let text: std.bytes.Bytes = d.new_header(x, at, new)
         if x.is_airy(0) { text.push_byte('\n') }
         d.insert(x, x.head_of(x.spot(at).first), text.view_of(), VALUE)
@@ -304,14 +308,24 @@ priv fn TomlEdits.spot(mut d: TomlEdits, x: Toml, id: u32, old: Kid, new: Kid) f
         .Pair => {
             d.head(x, p.entry, old.val, new.val)?
             d.line_note(x, x.spans.entry(p.entry).end, old.val, new.val)?
+            let above: std.bytes.Bytes = std.bytes.Bytes.new()
+            if !d.strip { uq.toml.emit_lifted(x.new, x.src, new.val, mut above) }
+            let line: u64 = x.line_of(p.entry)
+            if above.len() > 0 { d.insert(x, line, indented(above.view_of(), x.s.view_of()[line..skip_blanks(x.s, line)]).view_of(), NOTE) }
+            d.notes = add(d.notes, sum_notes(above.view_of()))
+            d.lifts = above.len() > 0
             d.value(x, x.spans.entry(p.entry).value, old.val, new.val)?
+            d.lifts = false
         }
         .Dotted => {
             d.head(x, p.first, old.val, new.val)?
             d.table(x, id, old.val, new.val)?
         }
         .Table => {
-            if p.entry != NOWHERE { d.head(x, p.entry, old.val, new.val)? }
+            if p.entry != NOWHERE {
+                d.head(x, p.entry, old.val, new.val)?
+                d.line_note(x, x.spans.entry(p.entry).end, old.val, new.val)?
+            }
             d.table(x, id, old.val, new.val)?
         }
         .List => d.list(x, id, old.val, new.val)?
@@ -349,14 +363,21 @@ pub fn Toml.stop_of(x: Toml, i: u64) -> u64 {
     if n > x.mark_from(to) { next_line(x.s, x.spans.comments[n - 1].at.to_u64()) } else { to }
 }
 
-/// Removes a key with all below it.
-priv fn TomlEdits.drop(mut d: TomlEdits, x: Toml, id: u32) {
+/// Removes a key with all below it. With `notes` also the comments that have an empty line below them.
+priv fn TomlEdits.drop(mut d: TomlEdits, x: Toml, id: u32, notes: bool) {
     let all: Vec<u64> = x.entries_of(id)
     let i: u64 = 0
     while i < all.len() {
         let from: u64 = all[i]
+        let low: u64 = x.head_of(from)
+        if notes && i == 0 && from > 0 && !(x.spans.entry(from).value == 0 && x.spans.entry(from - 1).value == 0) {
+            for n in x.mark_from(x.end_of(from - 1))..x.mark_from(low) {
+                let at: u64 = x.spans.comments[n].at.to_u64()
+                d.cut(x, line_start(x.s, at), next_line(x.s, at))
+            }
+        }
         while i + 1 < all.len() && all[i + 1] == all[i] + 1 { i += 1 }
-        d.cut(x, x.head_of(from), x.stop_of(all[i]))
+        d.cut(x, low, x.stop_of(all[i]))
         i += 1
     }
 }
@@ -432,7 +453,13 @@ priv fn TomlEdits.new_header(mut d: TomlEdits, x: Toml, at: u32, new: u32) -> st
     out.push_byte('[')
     let path: std.bytes.Bytes = x.path(at, false)
     out.push_bytes(path.view_of())
-    out.push_str("]\n")
+    out.push_byte(']')
+    if !d.strip {
+        let note: std.bytes.Bytes = toml_line_note(x.new.bytes(x.src, x.new.extra(new).line))
+        d.notes = add(d.notes, sum_notes(note.view_of()))
+        out.push_bytes(note.view_of())
+    }
+    out.push_byte('\n')
     out
 }
 
@@ -473,12 +500,25 @@ pub fn TomlEdits.list(mut d: TomlEdits, x: Toml, id: u32, old: u32, new: u32) fa
     let c: u32 = x.spot(id).child
     while c != 0 { spots.push(c); c = x.spot(c).next }
     if spots.len() != a.len() { fail NoWay {} }
+    // the list has no line of its own, its comments go above the first table
+    let notes: uq.yaml.Extra = x.new.extra(new)
+    if !d.strip && spots.len() > 0 && notes.head.len + notes.line.len > 0 {
+        let line: u64 = x.line_of(x.spot(spots[0]).first)
+        let indent: [u8] = x.s.view_of()[line..skip_blanks(x.s, line)]
+        for note in [notes.head, notes.line] {
+            if note.len == 0 { continue }
+            let text: std.bytes.Bytes = std.bytes.Bytes.new()
+            uq.toml.emit_lines(x.new.bytes(x.src, note), mut text)
+            d.notes = add(d.notes, sum_notes(text.view_of()))
+            d.insert(x, line, indented(text.view_of(), indent).view_of(), NOTE)
+        }
+    }
     let from: Vec<u64> = x.pair_items(a, b)?.0
     let stays: Vec<bool> = std.Vec.filled(a.len(), false)
     let ids: Vec<u64> = []
     let olds: Vec<u64> = []
     for i in 0..b.len() { if from[i] != NOWHERE { stays[from[i]] = true; ids.push(i); olds.push(from[i]) } }
-    for j in 0..a.len() { if !stays[j] { d.drop(x, spots[j]) } }
+    for j in 0..a.len() { if !stays[j] { d.drop(x, spots[j], false) } }
     let still: Vec<bool> = std.Vec.filled(b.len(), false)
     let same: Vec<bool> = rising(olds)
     for k in 0..ids.len() { still[ids[k]] = same[k] }
@@ -544,7 +584,10 @@ priv fn TomlEdits.pair_text(mut d: TomlEdits, x: Toml, at: u32, near: u64, new: 
         for i in 0..x.spans.entries.len() { if x.spans.entry(i).value != 0 { like = i; break } }
     }
     let head: std.bytes.Bytes = toml_note_lines(x.new, x.src, new.val, indent)
-    let note: std.bytes.Bytes = toml_line_note(x.new.bytes(x.src, x.new.extra(new.val).line))?
+    let above: std.bytes.Bytes = std.bytes.Bytes.new()
+    uq.toml.emit_lifted(x.new, x.src, new.val, mut above)
+    head.push_bytes(indented(above.view_of(), indent).view_of())
+    let note: std.bytes.Bytes = toml_line_note(x.new.bytes(x.src, x.new.extra(new.val).line))
     d.notes = add(d.notes, add(sum_notes(head.view_of()), sum_notes(note.view_of())))
     let key: std.bytes.Bytes = x.path(at, true)
     if key.len() > 0 { key.push_byte('.') }

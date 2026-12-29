@@ -417,6 +417,7 @@ priv fn sum_of(e: Eval, root: u32) -> Option<keep.Sum> {
 priv fn by_spans(mut w: Work, id: u32, o: Opts) -> Option<std.bytes.Bytes> needs { World, Posix } fails { Bad, Unsupported } {
     let old: Eval = Eval.new()
     let read: (u32, toml.Spans) = try { read_toml(mut old, w.e.src.view_range(0, w.first))? } catch { Bad { .. } | Unsupported { .. } => return .None }
+    toml.keys_to_values(mut w.e.t, w.e.src.view_of(), id)
     let x: keep.Toml = keep.Toml.new(std.mem.take(mut old.src), std.mem.replace(mut old.t, yaml.Tree.new()), move read.1, read.0, w.root
         std.mem.replace(mut w.e.t, yaml.Tree.new()), std.mem.take(mut w.e.src), id, w.e.opts.expr)
     let out: Option<std.bytes.Bytes> = edit_toml(mut x)

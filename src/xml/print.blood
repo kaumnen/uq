@@ -151,7 +151,7 @@ priv fn Writer.enter(mut w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, name: u
             w.open(b, mut out)?
             attributes(t, src, id, p, mut out)
             out.push_byte('>')
-            notes(t, src, id, .Head, mut out)?
+            notes(t, src, id, .Both, mut out)?
             stack.push(Frame { node: id, name, next: n.child })
         }
         .Seq => {

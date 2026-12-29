@@ -7,7 +7,7 @@ pub fn Eval.write_lua(e: Eval, id: u32, mut out: std.bytes.Bytes) fails { Bad } 
     // a single value has no comments
     let noted: bool = !(e.kind(id) is .Scalar)
     if noted {
-        put_lua_lead(e.text(e.origin(id).lead), mut out)
+        e.put_lua_lead(id, false, mut out)
         put_lua_notes(e.text(x.head), 0, false, mut out)
     }
     if e.opts.lua_globals { e.lua_map(id, 0, true, yaml.Text {}, mut out)? } else {
@@ -21,17 +21,13 @@ pub fn Eval.write_lua(e: Eval, id: u32, mut out: std.bytes.Bytes) fails { Bad } 
     }
 }
 
-/// The comments above a YAML document.
-priv fn put_lua_lead(b: [u8], mut out: std.bytes.Bytes) {
-    let from: u64 = out.len()
-    let at: u64 = 0
-    while at < b.len {
-        let end: u64 = std.bytes.find_byte(b, at, b.len, '\n')
-        let line: [u8] = trim(b[at..end])
-        at = end + 1
-        if line.len > 0 && line[0] == '#' { put_lua_note(line, mut out); out.push_byte('\n') }
-        else if line.len == 0 && out.len() > from { out.push_byte('\n') }
-    }
+/// The comments above a YAML document. Those right above the first key go with it, `own` is for them.
+priv fn Eval.put_lua_lead(e: Eval, id: u32, own: bool, mut out: std.bytes.Bytes) {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    nested.put_lead(e.text(e.origin(id).lead), mut b)
+    let at: u64 = if e.first(id) == 0 { b.len() } else { nested.own_from(b.view_of()) }
+    if !own { put_lua_notes(b.view_range(0, at), 0, false, mut out) }
+    else { put_lua_notes(b.view_range(at, b.len()), if e.opts.lua_globals { 0 } else { 1 }, !e.opts.lua_globals, mut out) }
 }
 
 /// Comments on lines of their own at `depth`. With `behind` the line they start on is there already.
@@ -135,6 +131,7 @@ priv fn Eval.lua_list(e: Eval, id: u32, depth: u64, open: yaml.Text, mut out: st
     e.lua_behind(open, depth + 1, mut out)
     let k: u32 = e.first(id)
     if k == 0 && foot.len + open.len == 0 { out.push_byte('}'); return }
+    e.put_lua_lead(id, true, mut out)
     while k != 0 {
         put_lua_notes(e.text(e.t.extra(k).head), depth + 1, true, mut out)
         lua_line(depth + 1, mut out)
@@ -155,6 +152,7 @@ priv fn Eval.lua_map(e: Eval, id: u32, depth: u64, globals: bool, open: yaml.Tex
     if !globals { out.push_byte('{'); e.lua_behind(open, inner, mut out) }
     let k: u32 = e.first(id)
     let empty: bool = k == 0 && foot.len + open.len == 0
+    e.put_lua_lead(id, true, mut out)
     while k != 0 {
         let v: u32 = e.next(k)
         for x in [e.t.extra(k).head, e.t.extra(v).head] {

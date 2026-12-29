@@ -9,14 +9,17 @@ priv struct Level {
     priv next: u32
 }
 
-/// Like `emit`, comments become `// ..`. Without `indent` it is all on one line and they become `/* .. */`.
-pub fn emit_notes(t: uq.yaml.Tree, src: [u8], id: u32, indent: u32, mut out: std.bytes.Bytes)
+/// Like `emit`, comments become `// ..`. Without `indent` it is all on one line and they become `/* .. */`. `lead` has the
+/// comments above the document, those right above the first key go with it.
+pub fn emit_notes(t: uq.yaml.Tree, src: [u8], id: u32, indent: u32, lead: [u8], mut out: std.bytes.Bytes)
     fails { uq.Bad, uq.Unsupported } {
     let from: u64 = out.len()
     let x: uq.yaml.Extra = t.extra(id)
+    let own: u64 = if t.nodes[id].child == 0 { lead.len } else { uq.nested.own_from(lead) }
+    push_lead(mut out, lead[0..own], indent, 0)
     push_notes(mut out, t, src, x.head, indent, 0)
     if indent == 0 && x.head.len > 0 { out.push_byte(' ') }
-    try { walk_notes(t, src, id, indent, mut out)? } catch {
+    try { walk_notes(t, src, id, indent, lead[own..lead.len], mut out)? } catch {
         uq.Bad { msg } => { out.truncate(from); fail uq.Bad { msg } }
         uq.Unsupported { what } => { out.truncate(from); fail uq.Unsupported { what } }
     }
@@ -25,7 +28,7 @@ pub fn emit_notes(t: uq.yaml.Tree, src: [u8], id: u32, indent: u32, mut out: std
     out.push_byte('\n')
 }
 
-priv fn walk_notes(t: uq.yaml.Tree, src: [u8], root: u32, indent: u32, mut out: std.bytes.Bytes)
+priv fn walk_notes(t: uq.yaml.Tree, src: [u8], root: u32, indent: u32, lead: [u8], mut out: std.bytes.Bytes)
     fails { uq.Bad, uq.Unsupported } {
     let stack: Vec<Level> = []
     let id: u32 = root
@@ -68,6 +71,7 @@ priv fn walk_notes(t: uq.yaml.Tree, src: [u8], root: u32, indent: u32, mut out: 
             }
             if indent > 0 { new_line(mut out, indent.to_u64() * depth) }
             id = o.next
+            if first && o.id == root { push_lead(mut out, lead, indent, depth) }
             push_notes(mut out, t, src, t.extra(id).head, indent, depth)
             if indent == 0 && t.extra(id).head.len > 0 { out.push_byte(' ') }
             if t.nodes[o.id].kind is .Map {
@@ -139,6 +143,18 @@ priv fn push_notes(mut out: std.bytes.Bytes, t: uq.yaml.Tree, src: [u8], x: uq.y
     let all: std.bytes.Bytes = std.bytes.Bytes.new()
     put_notes(mut all, t, src, x, indent > 0)
     if indent > 0 { push_shifted(mut out, all.view_of(), indent.to_u64() * depth) } else { out.push_bytes(all.view_of()) }
+}
+
+/// The comments above a document, up to where the next line starts.
+priv fn push_lead(mut out: std.bytes.Bytes, b: [u8], indent: u32, depth: u64) {
+    let at: u64 = 0
+    while at < b.len {
+        let end: u64 = std.bytes.find_byte(b, at, b.len, '\n')
+        if end > at { put_note(mut out, b[at..end], indent > 0) }
+        if indent > 0 { out.push_byte('\n') } else if end > at { out.push_byte(' ') }
+        at = end + 1
+        if indent > 0 && !(at < b.len && b[at] == '\n') { for _ in 0..indent.to_u64() * depth { out.push_byte(' ') } }
+    }
 }
 
 /// Puts spaces after every line break, but not in empty lines.
