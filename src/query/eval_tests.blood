@@ -34,6 +34,15 @@ test "finds nodes" {
     }
 }
 
+test "an alias inside of its own anchor" {
+    provide { Sealed } {
+        let doc: str = "x: &a {b: *a, c: {d: *a}}\ny: &b {k: 1}\nz: [*b, *b]\n"
+        for f in ["to_props", "to_json(0)", "@sh"] { assert answer("[.x, .x] | $f", doc) == "unsupported" }
+        assert answer(".x | to_props", doc) == "unsupported"
+        assert answer("[.z, .z] | to_json(0)", doc) == "[[{\"k\":1},{\"k\":1}],[{\"k\":1},{\"k\":1}]]\n"
+    }
+}
+
 test "keys of merged maps" {
     provide { Sealed } {
         let doc: str = "a: &a {x: 1, y: 2}\nb: {y: 3, <<: *a}\n"

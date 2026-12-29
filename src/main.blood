@@ -129,7 +129,7 @@ priv fn results(mut w: Work, roots: Vec<u32>, o: Opts) needs { World, Posix } fa
     compare(mut w, r)
     if o.output != Format.Yaml {
         // the others have no aliases
-        for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; if w.e.has_alias(id) { w.e.explode(id)? } }
+        for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; if w.e.has_alias(id) { w.e.explode_all(id)? } }
     }
     if w.keep.on && !o.exit_status { w.late = .Some(r) } else { print_all(mut w, r, o)? }
 }

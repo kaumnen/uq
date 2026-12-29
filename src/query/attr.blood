@@ -264,6 +264,34 @@ pub fn Eval.explode(mut e: Eval, id: u32) fails { Bad, Unsupported } {
 
 priv const MAX_DEPTH: u32 = 12_000
 
+/// `explode` for formats that have no aliases. One inside of its own anchor has no end, so it can't be printed there.
+pub fn Eval.explode_all(mut e: Eval, id: u32) fails { Bad, Unsupported } {
+    let loose: bool = std.mem.replace(mut e.loose_alias, false)
+    e.explode(id)?
+    let open: Vec<u32> = []
+    if e.loose_alias || e.has_loop(id, mut open) { fail Unsupported { what: "an alias inside of its own anchor in this format" } }
+    e.loose_alias = loose
+}
+
+/// Does an alias lead back to one that is in `open`?
+priv fn Eval.has_loop(e: Eval, id: u32, mut open: Vec<u32>) -> bool {
+    if e.kind(id) is .Alias {
+        let to: u32 = e.t.nodes[id].child
+        if to == 0 { return false }
+        if open.contains(to) { return true }
+        open.push(to)
+        let is: bool = e.has_loop(to, mut open)
+        open.truncate(open.len() - 1)
+        return is
+    }
+    let k: u32 = e.first(id)
+    while k != 0 {
+        if !(e.kind(k) is .Scalar) && e.has_loop(k, mut open) { return true }
+        k = e.next(k)
+    }
+    false
+}
+
 priv fn Eval.explode_one(mut e: Eval, id: u32) fails { Bad, Unsupported } {
     if e.t.nodes[id].extra != 0 {
         let x: yaml.Extra = e.t.extra(id)

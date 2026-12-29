@@ -152,7 +152,7 @@ priv fn Eval.encode(mut e: Eval, id: u32, x: Exp) -> u32 needs { World } fails {
     how.look.indent = how.indent
     if x.format == Format.Json { how.unwrap = false }
     // this stays in the document
-    if x.format != Format.Yaml { e.explode(id)? }
+    if x.format != Format.Yaml { e.explode_all(id)? }
     e.write(id, how, mut out)?
     let no_break: bool = x.format == Format.Csv || x.format == Format.Tsv || (x.format == Format.Json && x.num == 0)
     if no_break || e.had_no_break(id, out.view_of())? {
