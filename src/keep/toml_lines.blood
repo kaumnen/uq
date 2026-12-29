@@ -7,7 +7,7 @@ pub fn Toml.marks(x: Toml, from: u64, to: u64) -> u64 {
     let i: u64 = x.mark_from(from)
     while i < x.spans.comments.len() && x.spans.comments[i].at.to_u64() < to {
         let m: uq.yaml.Text = x.spans.comments[i]
-        sum = add(sum, sum_notes(x.text()[m.at.to_u64()..mark_end(m)]))
+        sum = add(sum, sum_notes(x.s.view_of()[m.at.to_u64()..mark_end(m)]))
         i += 1
     }
     sum
@@ -42,7 +42,7 @@ pub fn TomlEdits.cut_inside(mut d: TomlEdits, x: Toml, from: u64, to: u64) {
 /// Adds lines at the start of a line or at the end of the file.
 pub fn TomlEdits.insert(mut d: TomlEdits, x: Toml, at: u64, b: [u8], rank: u8) {
     let all: std.bytes.Bytes = std.bytes.Bytes.new()
-    if at > x.start && x.text()[at - 1] != '\n' {
+    if at > x.start && x.s[at - 1] != '\n' {
         all.push_byte('\n')
         all.push_bytes(if b.ends_with("\r\n") { b[0..b.len - 2] } else if b.ends_with("\n") { b[0..b.len - 1] } else { b })
     } else { all.push_bytes(b) }
@@ -88,7 +88,7 @@ priv fn comes_at(v: Vec<Edit>, at: u64) -> bool {
 }
 
 priv fn TomlEdits.widen(d: TomlEdits, x: Toml, r: Row, fresh: Vec<Edit>) -> Row {
-    let s: [u8] = x.text()
+    let s: [u8] = x.s
     // what comes in its place
     let before: bool = comes_at(fresh, r.from)
     let next: u64 = first_at(fresh, r.from + 1)
@@ -133,11 +133,11 @@ priv fn Toml.is_first_pair(x: Toml, from: u64, to: u64) -> bool {
 /// Does the line above `at` end with an open bracket?
 priv fn Toml.is_opened(x: Toml, at: u64) -> bool {
     if at <= x.start + 1 { return false }
-    let line: u64 = line_start(x.text(), at - 1)
+    let line: u64 = line_start(x.s, at - 1)
     let mark: u64 = x.mark_from(line)
-    let end: u64 = if x.count_marks(line, at) > 0 { x.spans.comments[mark].at.to_u64() } else { line_end(x.text(), line) }
-    let i: u64 = trim_left(x.text(), end)
-    i > line && (x.text()[i - 1] == '{' || x.text()[i - 1] == '[')
+    let end: u64 = if x.count_marks(line, at) > 0 { x.spans.comments[mark].at.to_u64() } else { line_end(x.s, line) }
+    let i: u64 = trim_left(x.s, end)
+    i > line && (x.s[i - 1] == '{' || x.s[i - 1] == '[')
 }
 
 // Comments.
@@ -170,9 +170,9 @@ pub fn TomlEdits.head(mut d: TomlEdits, x: Toml, i: u64, old: u32, new: u32) fai
     let all: u64 = x.spans.entries.len()
     if x.spans.entry(i).value == 0 && (i + 1 == all || x.spans.entry(i + 1).value == 0) {
         // all up to the next header are for an empty table
-        let below: (u64, u64) = (x.end_of(i), if i + 1 == all { x.text().len } else { x.line_of(i + 1) })
+        let below: (u64, u64) = (x.end_of(i), if i + 1 == all { x.s.len() } else { x.line_of(i + 1) })
         if x.count_marks(from, line) == 0 && x.count_marks(below.0, below.1) > 0 { return d.note_lines(x, below.0, below.1, below.0, old, new, 0)? }
-        if !d.strip && !x.old.bytes(x.text(), x.old.extra(old).head).eq(x.new.bytes(x.src, x.new.extra(new).head)) {
+        if !d.strip && !x.old.bytes(x.s, x.old.extra(old).head).eq(x.new.bytes(x.src, x.new.extra(new).head)) {
             more = x.marks(below.0, below.1)
             d.cut_notes(x, x.mark_from(below.0), x.mark_from(below.1))
         }
@@ -184,23 +184,23 @@ pub fn TomlEdits.head(mut d: TomlEdits, x: Toml, i: u64, old: u32, new: u32) fai
 priv fn TomlEdits.cut_notes(mut d: TomlEdits, x: Toml, from: u64, to: u64) {
     for k in from..to {
         let at: u64 = x.spans.comments[k].at.to_u64()
-        d.cuts.push(Row { from: std.num.max(line_start(x.text(), at), x.start), to: next_line(x.text(), at) })
+        d.cuts.push(Row { from: std.num.max(line_start(x.s, at), x.start), to: next_line(x.s, at) })
     }
 }
 
 /// The comment at the top of the file.
 pub fn TomlEdits.root_head(mut d: TomlEdits, x: Toml) fails { NoWay } {
-    let to: u64 = if x.spans.entries.len() == 0 { x.text().len } else { x.line_of(0) }
+    let to: u64 = if x.spans.entries.len() == 0 { x.s.len() } else { x.line_of(0) }
     d.note_lines(x, x.start, to, x.start, x.old_root, x.root, 0)?
 }
 
 /// The comment lines in `from..to`, new ones go to `at`. `more` is the sum of those that are somewhere else.
 pub fn TomlEdits.note_lines(mut d: TomlEdits, x: Toml, from: u64, to: u64, at: u64, old: u32, new: u32, more: u64) fails { NoWay } {
-    let a: [u8] = x.old.bytes(x.text(), x.old.extra(old).head)
+    let a: [u8] = x.old.bytes(x.s, x.old.extra(old).head)
     let b: [u8] = x.new.bytes(x.src, x.new.extra(new).head)
     if d.strip || a.eq(b) { return }
     let sum: u64 = sum_notes(a)
-    let text: std.bytes.Bytes = toml_note_lines(x.new, x.src, new, x.text()[at..skip_blanks(x.text(), at)])
+    let text: std.bytes.Bytes = toml_note_lines(x.new, x.src, new, x.s.view_of()[at..skip_blanks(x.s, at)])
     d.notes = add(take(d.notes, sum), sum_notes(text.view_of()))
     let i: u64 = x.mark_from(from)
     let end: u64 = x.mark_from(to)
@@ -211,17 +211,17 @@ pub fn TomlEdits.note_lines(mut d: TomlEdits, x: Toml, from: u64, to: u64, at: u
         d.cut_notes(x, i, end)
         return
     }
-    let first: u64 = std.num.max(line_start(x.text(), x.spans.comments[i].at.to_u64()), x.start)
+    let first: u64 = std.num.max(line_start(x.s, x.spans.comments[i].at.to_u64()), x.start)
     let put: uq.yaml.Text = d.k.put(text.view_of())
-    d.k.replace(x.text(), first, next_line(x.text(), x.spans.comments[end - 1].at.to_u64()), put, VALUE)
+    d.k.replace(x.s, first, next_line(x.s, x.spans.comments[end - 1].at.to_u64()), put, VALUE)
 }
 
 /// The comment behind a value or the comma after it, `from` is where those end.
 pub fn TomlEdits.line_note(mut d: TomlEdits, x: Toml, from: u64, old: u32, new: u32) fails { NoWay } {
-    let a: [u8] = x.old.bytes(x.text(), x.old.extra(old).line)
+    let a: [u8] = x.old.bytes(x.s, x.old.extra(old).line)
     let b: [u8] = x.new.bytes(x.src, x.new.extra(new).line)
     if d.strip || a.eq(b) { return }
-    let to: u64 = line_end(x.text(), from)
+    let to: u64 = line_end(x.s, from)
     if x.marks(from, to) != sum_notes(a) { fail NoWay {} }
     let text: std.bytes.Bytes = toml_line_note(b)?
     d.notes = add(take(d.notes, sum_notes(a)), sum_notes(text.view_of()))
@@ -232,9 +232,9 @@ pub fn TomlEdits.line_note(mut d: TomlEdits, x: Toml, from: u64, old: u32, new: 
         return
     }
     let at: u64 = x.spans.comments[mark].at.to_u64()
-    if text.len() == 0 { d.k.remove(trim_left(x.text(), at), to); return }
+    if text.len() == 0 { d.k.remove(trim_left(x.s, at), to); return }
     let put: uq.yaml.Text = d.k.put(text.view_range(skip_blanks(text.view_of(), 0), text.len()))
-    d.k.replace(x.text(), at, to, put, VALUE)
+    d.k.replace(x.s, at, to, put, VALUE)
 }
 
 /// A comment behind a value with two spaces before it, or nothing.
@@ -250,7 +250,6 @@ priv fn toml_line_note(b: [u8]) -> std.bytes.Bytes fails { NoWay } {
 
 /// Did the expression remove every comment? One that only drops what had them doesn't count.
 pub fn Toml.lost_all_notes(x: Toml) -> bool {
-    if x.spans.comments.len() == 0 && !x.no_notes { return false }
     if toml_has_notes(x.new, x.src, x.root, 0) { return false }
     if x.no_notes { return true }
     let n: u64 = x.lost_notes(x.old_root, x.root, 0)
@@ -262,12 +261,6 @@ priv fn toml_has_notes(t: uq.yaml.Tree, s: [u8], id: u32, depth: u32) -> bool {
     if e.head.len + e.line.len > 0 || depth > DEEPEST { return true }
     let all: Vec<Kid> = toml_kids(t, s, id)
     for i in 0..all.len() { if toml_has_notes(t, s, all[i].val, depth + 1) { return true } }
-    false
-}
-
-/// Can some node have a comment?
-priv fn some_notes(t: uq.yaml.Tree) -> bool {
-    for e in t.extras { if e.head.len + e.line.len > 0 { return true } }
     false
 }
 
@@ -310,15 +303,15 @@ priv fn Toml.lost_notes(x: Toml, old: u32, new: u32, depth: u32) -> u64 {
         if e.head.len > 0 { n += 1 }
         if e.line.len > 0 { n += 1 }
     }
-    let map: bool = x.old.kind(old) is .Map
-    if x.new.kind(new) != x.old.kind(old) { return n }
-    let a: Kid = toml_first(x.old, x.text(), old)
+    let map: bool = x.old.nodes[old].kind is .Map
+    if x.new.nodes[new].kind != x.old.nodes[old].kind { return n }
+    let a: Kid = toml_first(x.old, x.s, old)
     let b: Kid = toml_first(x.new, x.src, new)
     while a.val != 0 && b.val != 0 {
-        let same: bool = if map { x.old.bytes(x.text(), x.old.text(a.key)).eq(x.new.bytes(x.src, x.new.text(b.key))) }
-            else { x.alike(a.val, b.val, false, depth) }
+        let same: bool = if map { x.old.bytes(x.s, x.old.nodes[a.key].text).eq(x.new.bytes(x.src, x.new.nodes[b.key].text)) }
+            else { toml_alike(x.old, x.s, a.val, x.new, x.src, b.val, false, depth) }
         if same { n += x.lost_notes(a.val, b.val, depth + 1) }
-        a = toml_next(x.old, x.text(), a)
+        a = toml_next(x.old, x.s, a)
         b = toml_next(x.new, x.src, b)
     }
     n
@@ -330,8 +323,8 @@ pub fn TomlEdits.strip_notes(mut d: TomlEdits, x: Toml) {
     for i in 0..x.spans.comments.len() {
         let m: uq.yaml.Text = x.spans.comments[i]
         let at: u64 = m.at.to_u64()
-        let line: u64 = std.num.max(line_start(x.text(), at), x.start)
-        if skip_blanks(x.text(), line) == at { d.cuts.push(Row { from: line, to: next_line(x.text(), at) }) }
-        else { d.k.remove(trim_left(x.text(), at), mark_end(m)) }
+        let line: u64 = std.num.max(line_start(x.s, at), x.start)
+        if skip_blanks(x.s, line) == at { d.cuts.push(Row { from: line, to: next_line(x.s, at) }) }
+        else { d.k.remove(trim_left(x.s, at), mark_end(m)) }
     }
 }

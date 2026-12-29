@@ -33,48 +33,25 @@ pub fn Sum.word(mut m: Sum, b: [u8]) { m.mix(std.hash.xxh64(b, 1)) }
 /// False when it is nested too deep.
 pub fn Sum.add(mut m: Sum, t: uq.yaml.Tree, s: [u8], id: u32, depth: u32) -> bool {
     if depth > DEEPEST { return false }
-    if !m.open(t, s, id) { return true }
-    let c: u32 = t.child(id)
-    while c != 0 {
-        if !m.add(t, s, c, depth + 1) { return false }
-        c = t.next(c)
-    }
-    m.mix(8)
-    true
-}
-
-/// Adds a node without its children, true for a map or list.
-pub fn Sum.open(mut m: Sum, t: uq.yaml.Tree, s: [u8], id: u32) -> bool {
-    let n: uq.yaml.Node = t.bare(id)
+    let n: uq.yaml.Node = t.nodes[id]
     if n.extra != 0 {
         let x: uq.yaml.Extra = t.extra(id)
         if x.anchor.len > 0 { m.mix(2); m.word(t.bytes(s, x.anchor)) }
-        m.notes = add(m.notes, extra_notes(t, s, x))
+        for c in [x.head, x.line, x.foot] { m.notes = add(m.notes, sum_notes(t.bytes(s, c))) }
     }
     if !is_list(n) {
         let v: [u8] = t.bytes(s, n.text)
         if n.kind is .Alias { m.mix(3) } else { m.mix(if has_tag(n, v) { 4 } else { 5 }); m.tag(t, s, real_tag(n, v)) }
         m.word(v)
-        return false
+        return true
     }
     m.mix(if n.kind is .Map { 6 } else { 7 })
     // a new one may have no tag yet
     m.tag(t, s, if n.tag != uq.yaml.TAG_AUTO { n.tag } else if n.kind is .Map { uq.yaml.TAG_MAP } else { uq.yaml.TAG_SEQ })
-    true
-}
-
-/// `Sum.add` with a stand-in for every part that can have one.
-pub fn Keep.short_sum(mut k: Keep, mut m: Sum, t: uq.yaml.Tree, s: [u8], id: u32, depth: u32) -> bool {
-    if depth > DEEPEST { return false }
-    if is_list(t.bare(id)) && k.skip(t, s, id, false) { m.stand_in(id, t.kind(id) is .Map, false); return true }
-    if !m.open(t, s, id) { return true }
-    let map: bool = t.kind(id) is .Map
-    let c: u32 = t.child(id)
-    let key: bool = map
+    let c: u32 = n.child
     while c != 0 {
-        if key { if !m.add(t, s, c, depth + 1) { return false } } else if !k.short_sum(mut m, t, s, c, depth + 1) { return false }
-        c = t.next(c)
-        key = map && !key
+        if !m.add(t, s, c, depth + 1) { return false }
+        c = t.nodes[c].next
     }
     m.mix(8)
     true
@@ -131,16 +108,6 @@ priv fn mark_notes(b: [u8], marks: Vec<uq.yaml.Text>) -> u64 {
     sum
 }
 
-/// All comments of the file but those that are skipped.
-pub fn Keep.mark_notes(k: Keep, s: [u8]) -> u64 {
-    let sum: u64 = mark_notes(s, k.marks)
-    for x in k.skips {
-        let i: u64 = k.mark_at(x.at)
-        while i < k.marks.len() && k.marks[i].at.to_u64() < x.end { sum = take(sum, k.mark_sum(s, i)); i += 1 }
-    }
-    sum
-}
-
 /// Reads `b` and compares.
 pub fn Keep.is_right(k: Keep, b: [u8], header: bool) -> bool {
     let notes: u64 = 0
@@ -152,7 +119,7 @@ pub fn Keep.is_right(k: Keep, b: [u8], header: bool) -> bool {
     }
     parser.spans = true
     let t: uq.yaml.Tree = uq.yaml.Tree.new()
-    t.reserve(k.room)
+    t.nodes.reserve(k.room)
     let none: uq.yaml.Size = t.size()
     let docs: u64 = 0
     try {

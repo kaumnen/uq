@@ -2,20 +2,20 @@
 namespace uq.keep
 
 /// Indentation of the file, by what most of it has.
-pub fn Keep.style(mut k: Keep, t: uq.yaml.Tree, s: [u8]) -> uq.yaml.Look {
+pub fn Keep.style(mut k: Keep, s: [u8]) -> uq.yaml.Look {
     if k.looked { return k.look }
     k.looked = true
     let steps: [u32; 10] = [0; 10]
     let lists: i64 = 0
     let seen: u64 = 0
-    for id in k.b.nodes_from..k.b.nodes_to {
-        let n: uq.yaml.Node = k.node(t, id)
+    for i in 0..k.b.nodes.len() {
+        let n: uq.yaml.Node = k.b.nodes[i]
         if !is_block(n) || n.parent <= k.b.nodes_from && n.parent != k.b.root { continue }
-        let up: uq.yaml.Node = k.node(t, n.parent)
+        let up: uq.yaml.Node = k.node(n.parent)
         if !(up.kind is .Map) || !is_block(up) || n.key == uq.yaml.IS_KEY { continue }
         let list: bool = n.kind is .Seq
-        let at: u64 = if list { skip_props(s, n.pos.to_u64()) } else { k.node(t, n.child).pos.to_u64() }
-        let outer: u64 = k.node(t, up.child).pos.to_u64()
+        let at: u64 = if list { skip_props(s, n.pos.to_u64()) } else { k.node(n.child).pos.to_u64() }
+        let outer: u64 = k.node(up.child).pos.to_u64()
         let a: u64 = at - line_start(s, at)
         let b: u64 = outer - line_start(s, outer)
         if list { lists += if a > b { 1 } else { -1 } }
@@ -51,23 +51,23 @@ priv fn print(t: uq.yaml.Tree, s: [u8], id: u32, look: uq.yaml.Look) -> std.byte
 
 /// A map or list with one entry.
 priv fn wrap(mut t: uq.yaml.Tree, f: Fresh, style: u8) -> u32 {
-    let val: u32 = t.add(uq.yaml.Node { next: 0, ..t.node(f.val) })
+    let val: u32 = t.add(uq.yaml.Node { next: 0, ..t.nodes[f.val] })
     if f.key == 0 { return t.add(uq.yaml.Node { kind: .Seq, tag: uq.yaml.TAG_SEQ, child: val, style: style }) }
-    let key: u32 = t.add(uq.yaml.Node { next: val, ..t.node(f.key) })
+    let key: u32 = t.add(uq.yaml.Node { next: val, ..t.nodes[f.key] })
     t.add(uq.yaml.Node { kind: .Map, tag: uq.yaml.TAG_MAP, child: key, style: style })
 }
 
 /// `id` without its comments
 priv fn bare(mut t: uq.yaml.Tree, id: u32) -> u32 {
     let anchor: uq.yaml.Text = t.extra(id).anchor
-    let new: u32 = t.add(uq.yaml.Node { next: 0, extra: 0, ..t.node(id) })
+    let new: u32 = t.add(uq.yaml.Node { next: 0, extra: 0, ..t.nodes[id] })
     t.set_extra(new, uq.yaml.Extra { anchor: anchor })
     new
 }
 
 /// All lines of an entry.
 pub fn Keep.print_entry(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], f: Fresh, col: u64) -> std.bytes.Bytes fails { NoWay } {
-    let look: uq.yaml.Look = k.style(t, s)
+    let look: uq.yaml.Look = k.style(s)
     let id: u32 = wrap(mut t, f, 0)
     let out: std.bytes.Bytes = print(t, s, id, look)?
     shift(out.view_of(), col, true)
@@ -75,14 +75,14 @@ pub fn Keep.print_entry(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], f: Fresh, col
 
 /// What comes behind the `:` or `-` of an entry, without its last line break.
 pub fn Keep.print_value(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], new: u32, x: Item) -> std.bytes.Bytes fails { NoWay } {
-    let look: uq.yaml.Look = k.style(t, s)
+    let look: uq.yaml.Look = k.style(s)
     let col: u64 = x.at - line_start(s, x.at)
     let f: Fresh = Fresh { val: bare(mut t, new) }
     if x.key != 0 {
         let name: uq.yaml.Text = t.keep("k")
         f.key = t.add(uq.yaml.Node { text: name })
-        let a: uq.yaml.Node = k.node(t, x.val)
-        if a.kind is .Scalar && a.style & (uq.yaml.LITERAL | uq.yaml.FOLDED) != 0 && !is_list(t.node(new)) {
+        let a: uq.yaml.Node = k.node(x.val)
+        if a.kind is .Scalar && a.style & (uq.yaml.LITERAL | uq.yaml.FOLDED) != 0 && !is_list(t.nodes[new]) {
             // text stays where it was
             let at: u64 = next_line(s, x.sign)
             while at < x.stop && skip_blanks(s, at) >= line_end(s, at) { at = next_line(s, at) }

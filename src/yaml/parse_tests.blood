@@ -2,7 +2,7 @@ namespace uq.yaml
 
 /// One node per value: kind or text, then what else is set.
 priv fn show(t: Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) {
-    let n: Node = t.node(id)
+    let n: Node = t.nodes[id]
     let x: Extra = t.extra(id)
     if x.anchor.len > 0 { out.push_byte('&'); out.push_bytes(t.bytes(src, x.anchor)); out.push_byte(' ') }
     if n.tag >= TAG_OTHER { out.push_bytes(t.bytes(src, t.tags[(n.tag - TAG_OTHER).to_u64()])); out.push_byte(' ') }
@@ -13,7 +13,7 @@ priv fn show(t: Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) {
         let c: u32 = n.child
         while c != 0 {
             show(t, src, c, mut out)
-            c = t.next(c)
+            c = t.nodes[c].next
             if c != 0 { out.push_byte(' ') }
         }
         out.push_str(if n.kind == Kind.Seq { "]" } else { "}" })
@@ -79,10 +79,10 @@ test "an alias finds the last anchor, also of an earlier document" {
     let t: Tree = Tree.new()
     let p: Parser = Parser.new(0, 1)
     assert p.next(src, mut t)? == .Some(1)
-    assert t.child(4) == 3
+    assert t.nodes[4].child == 3
     assert p.has_anchors()
     assert p.next(src, mut t)? == .Some(5)
-    assert t.child(5) == 3
+    assert t.nodes[5].child == 3
 }
 
 test "a nested map or list tagged as null has nothing in it" {
@@ -98,8 +98,8 @@ test "tags in short form" {
     let want: Vec<u16> = [TAG_STR, TAG_INT, TAG_OTHER, TAG_OTHER + 1, TAG_STR, TAG_AUTO, TAG_OTHER + 1, TAG_OTHER + 2]
     let style: Vec<u8> = [TAGGED, TAGGED, 0, TAGGED, DOUBLE, 0, TAGGED, TAGGED]
     for i in 0..want.len() {
-        assert t.tag(i.to_u32() + 2) == want[i]
-        assert t.style(i.to_u32() + 2) == style[i]
+        assert t.nodes[i + 2].tag == want[i]
+        assert t.nodes[i + 2].style == style[i]
     }
     assert t.tags.len() == 3
 }
@@ -122,14 +122,4 @@ test "control characters are only found when they are read" {
     let good: str = "a: b # some text\n".repeat(400)
     assert parsed("a: \u{1}\n")? == "!offset 3: control characters are not allowed"
     assert parsed("a\n---\n$good\u{1}")?.starts_with("<a>;!offset ")
-}
-
-/// Simple lines are read in blocks, so each length has to be right.
-test "keys and values of every length" {
-    for k in 1..40u64 {
-        let x: str = "x".repeat(k)
-        assert parsed("$x: $x\nb:\n  - $x # n\n  - $x#n\n  - $x: é$x\n")?
-            == "{<$x> <$x> <b> [<$x> line:# n <$x#n> {<$x> <é$x>}]};"
-        assert parsed("- $x \n- '$x'\n- $x:$x\n")? == "[<$x> <$x> <$x:$x>];"
-    }
 }

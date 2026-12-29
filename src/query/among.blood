@@ -26,7 +26,7 @@ priv fn Eval.hash(e: Eval, id: u32, depth: u32) -> Option<u64> {
         let tag: u16 = try { e.guess(id)? } catch { Unsupported { .. } => return .None }
         return .Some(std.hash.xxh64(if tag == yaml.TAG_NULL { "" } else { e.value(id) }, tag.to_u64()))
     }
-    if kind is .Alias || e.t.tag(id) == yaml.TAG_NULL { return .None }
+    if kind is .Alias || e.t.nodes[id].tag == yaml.TAG_NULL { return .None }
     let h: u64 = if kind is .Map { 0x9e37_79b9_7f4a_7c15 } else { 0xc2b2_ae3d_27d4_eb4f }
     let keys: Vec<u64> = []
     let k: u32 = e.first(id)

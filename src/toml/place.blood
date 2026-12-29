@@ -13,43 +13,21 @@ priv enum Spot {
     Odd
 }
 
-/// A part of the way to a table: a key and what it has.
-@derive(Copy)
-priv struct Step {
-    priv name: uq.yaml.Text
-    priv value: u32
-    /// the table that the next part is in: the value or its last item
-    priv into: u32
-}
-
-@inline
 priv fn add_item(mut t: uq.yaml.Tree, seq: u32, last: u32, id: u32) {
-    if last == 0 { t.set_child(seq, id) } else { t.set_next(last, id) }
-    t.set_next(id, 0)
+    let index: u32 = if last == 0 { 0 } else { uq.index_of(t.nodes[last].key) + 1 }
+    if last == 0 { t.nodes[seq].child = id } else { t.nodes[last].next = id }
+    t.nodes[id].next = 0
+    t.nodes[id].parent = seq
+    t.nodes[id].key = uq.NEW_INDEX | index
 }
 
 /// The last item, 0 when there is none.
-priv fn Reader.last_item(r: Reader, t: uq.yaml.Tree, seq: u32) -> u32 {
+priv fn Reader.last_item(mut r: Reader, t: uq.yaml.Tree, seq: u32) -> u32 {
     let last: u32 = r.keys.end_of(seq)
-    if last == 0 { last = t.child(seq) }
-    if last != 0 { while t.next(last) != 0 { last = t.next(last) } }
+    if last != 0 { return last }
+    last = t.nodes[seq].child
+    if last != 0 { while t.nodes[last].next != 0 { last = t.nodes[last].next } }
     last
-}
-
-/// Forgets the way after the first `n` parts.
-priv fn Reader.cut_trail(mut r: Reader, t: uq.yaml.Tree, n: u64) {
-    for i in n..r.trail.len() {
-        let s: Step = r.trail[i]
-        // finds the end of a long list sooner
-        if s.into != s.value && t.child(s.value) != s.into { r.keys.set_end(s.value, s.into) }
-    }
-    r.trail.truncate(n)
-}
-
-/// Is a value one that only headers make: a table, or a list of them?
-@inline
-priv fn has_header(t: uq.yaml.Tree, id: u32) -> bool {
-    if t.kind(id) is .Seq { t.child(id) != 0 && is_map(t, t.child(id)) && !is_inline(t, t.child(id)) } else { is_map(t, id) && !is_inline(t, id) }
 }
 
 /// Follows `path`, makes the maps on the way to its last key. `header` is for the path of a table: that goes into the last
@@ -57,38 +35,27 @@ priv fn has_header(t: uq.yaml.Tree, id: u32) -> bool {
 priv fn Reader.walk(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], from: u32, header: bool) -> Spot {
     let at: u32 = from
     let n: u64 = r.path.len()
-    let start: u64 = 0
-    if header {
-        // the same way as the last time
-        while start < n && start < r.trail.len() && same_text(t, src, r.trail[start].name, r.path[start]) { at = r.trail[start].into; start += 1 }
-        r.cut_trail(t, start)
-        if start == n { return .Old(r.trail[n - 1].value) }
-    }
-    for i in start..n {
+    for i in 0..n {
         let f: uq.yaml.Found = r.keys.find(t, src, at, r.path[i])
         if f.key == 0 {
             for k in i..n - 1 {
                 let map: u32 = r.make_map(mut t)
                 r.keys.add(mut t, src, at, f.last, r.path[k], map)
-                if header && r.trail.len() == k { r.trail.push(Step { name: r.path[k], value: map, into: map }) }
                 at = map
                 f.last = 0
             }
             if from == r.root { r.made.clear() }
             return .New { map: at, last: f.last }
         }
-        at = t.next(f.key)
+        at = t.nodes[f.key].next
         if i == n - 1 { break }
-        let value: u32 = at
-        if !has_header(t, value) { r.spans.again = true }
-        if header && t.kind(at) is .Seq {
+        if header && t.nodes[at].kind is .Seq {
             let last: u32 = r.last_item(t, at)
             if last != 0 { at = last }
         }
-        if header && is_map(t, at) && r.trail.len() == i { r.trail.push(Step { name: r.path[i], value: value, into: at }) }
-        match t.kind(at) {
+        match t.nodes[at].kind {
             .Map => {}
-            .Scalar if t.tag(at) != uq.yaml.TAG_NULL => return .Lost
+            .Scalar if t.nodes[at].tag != uq.yaml.TAG_NULL => return .Lost
             _ => return .Odd
         }
     }
@@ -97,22 +64,8 @@ priv fn Reader.walk(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], from: u32, he
 
 /// Puts a value below the open table or the root.
 pub fn Reader.put(mut r: Reader, mut e: uq.Eval, value: u32) needs { uq.World } fails { uq.Bad, uq.Unsupported } {
-    if r.tangled { r.tangled = false; r.link_all(mut e.t); untangle(mut e, value)? }
-    if r.path.len() == 1 && !r.odd && r.put_here(e.src.view_of(), mut e.t, value) { return }
-    r.leave()
+    if r.tangled { r.tangled = false; untangle(mut e, value)? }
     r.assign(mut e, r.open, value, false)?
-}
-
-/// Puts a value in the open table, false when that has the key already.
-priv fn Reader.put_here(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, value: u32) -> bool {
-    if r.open != r.known { r.learn(src, t) }
-    let key: uq.yaml.Text = r.path[0]
-    let mark: u64 = mark_of(t.bytes(src, key))
-    if r.has_key(src, t, key, mark) { return false }
-    let id: u32 = t.add_leaf(key, uq.yaml.TAG_STR, 0, uq.yaml.NO_POS)
-    t.set_next(id, value)
-    r.hang(src, mut t, id, mark)
-    true
 }
 
 pub fn Reader.put_table(mut r: Reader, mut e: uq.Eval, table: u32)
@@ -125,24 +78,16 @@ priv fn Reader.assign(mut r: Reader, mut e: uq.Eval, from: u32, value: u32, head
     let map: bool = e.kind(value) is .Map
     if !r.odd {
         match r.walk(mut e.t, e.src.view_of(), from, header) {
-            .New { map, last } => {
-                let key: uq.yaml.Text = r.path[r.path.len() - 1]
-                r.keys.add(mut e.t, e.src.view_of(), map, last, key, value)
-                if header && r.trail.len() + 1 == r.path.len() { r.trail.push(Step { name: key, value: value, into: value }) }
-                return
-            }
-            .Lost => { r.spans.again = true; return }
+            .New { map, last } => return r.keys.add(mut e.t, e.src.view_of(), map, last, r.path[r.path.len() - 1], value)
+            .Lost => return
             .Old(id) => {
-                r.spans.again = true
-                r.cut_trail(e.t, 0)
-                if !map { return r.replace(mut e.t, e.src.view_of(), id, value) }
+                if !map { return r.replace(mut e.t, id, value) }
                 if !(e.kind(id) is .Map) && !e.is_null(id) { fail uq.Bad { msg: "a TOML table in the place of another value" } }
                 return r.merge(mut e.t, e.src.view_of(), id, value)?
             }
             .Odd => r.odd = true
         }
     }
-    r.link_all(mut e.t)
     let ids: Vec<u32> = r.search(mut e, from, header)?
     for i in 0..ids.len() {
         let new: u32 = if map { e.multiply(uq.Ctx {}, ids[i], value, uq.APPEND | uq.NO_ALIAS)? } else { value }
@@ -153,33 +98,26 @@ priv fn Reader.assign(mut r: Reader, mut e: uq.Eval, from: u32, value: u32, head
 /// Adds a table to the list at its path.
 pub fn Reader.put_item(mut r: Reader, mut e: uq.Eval, table: u32)
     needs { uq.World } fails { uq.Bad, uq.Unsupported } {
+    let list: u32 = e.t.add(uq.yaml.Node { kind: .Seq, tag: uq.yaml.TAG_SEQ })
     if !r.odd {
-        let n: u64 = r.path.len()
         match r.walk(mut e.t, e.src.view_of(), r.root, true) {
             .New { map, last } => {
-                let list: u32 = e.t.add_bare(uq.yaml.Node { kind: .Seq, tag: uq.yaml.TAG_SEQ })
                 add_item(mut e.t, list, 0, table)
-                r.keys.add(mut e.t, e.src.view_of(), map, last, r.path[n - 1], list)
-                if r.trail.len() + 1 == n { r.trail.push(Step { name: r.path[n - 1], value: list, into: table }) }
-                return
+                r.keys.set_end(list, table)
+                return r.keys.add(mut e.t, e.src.view_of(), map, last, r.path[r.path.len() - 1], list)
             }
-            .Lost => { r.spans.again = true; return }
+            .Lost => return
             .Old(id) => if e.kind(id) is .Seq {
-                if !has_header(e.t, id) { r.spans.again = true }
-                let last: u32 = if r.trail.len() == n { r.trail[n - 1].into } else { r.last_item(e.t, id) }
+                let last: u32 = r.last_item(e.t, id)
                 add_item(mut e.t, id, last, table)
-                if r.trail.len() + 1 == n { r.trail.push(Step { name: r.path[n - 1], value: id, into: table }) }
-                else if r.trail.len() == n { r.trail[n - 1].into = table }
+                r.keys.set_end(id, table)
                 return
             }
             .Odd => {}
         }
         r.odd = true
     }
-    let list: u32 = e.t.add_bare(uq.yaml.Node { kind: .Seq, tag: uq.yaml.TAG_SEQ })
     add_item(mut e.t, list, 0, table)
-    r.link_all(mut e.t)
-    e.t.set_link(table, list, uq.NEW_INDEX)
     let ids: Vec<u32> = r.search(mut e, r.root, true)?
     for id in ids {
         if e.is_null(id) { e.update(id, list, 0)?; continue }
@@ -190,22 +128,22 @@ pub fn Reader.put_item(mut r: Reader, mut e: uq.Eval, table: u32)
 }
 
 /// `value` comes later in the file and replaces what is in `id`.
-priv fn Reader.replace(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], id: u32, value: u32) {
-    r.keys.forget(t, src, id)
-    let n: uq.yaml.Node = t.bare(value)
-    t.set_text(id, n.text)
-    t.set_child(id, n.child)
+priv fn Reader.replace(mut r: Reader, mut t: uq.yaml.Tree, id: u32, value: u32) {
+    r.keys.forget(mut t, id)
+    let n: uq.yaml.Node = t.nodes[value]
+    t.nodes[id].text = n.text
+    t.nodes[id].child = n.child
     replace_look(mut t, id, value)
-    // a node is only in one place
-    t.set_child(value, 0)
+    let k: u32 = n.child
+    while k != 0 { t.nodes[k].parent = id; k = t.nodes[k].next }
 }
 
 /// Kind, tag and comments
 priv fn replace_look(mut t: uq.yaml.Tree, id: u32, value: u32) {
-    let n: uq.yaml.Node = t.bare(value)
-    t.set_kind(id, n.kind)
-    t.set_tag(id, n.tag)
-    t.set_style(id, n.style)
+    let n: uq.yaml.Node = t.nodes[value]
+    t.nodes[id].kind = n.kind
+    t.nodes[id].tag = n.tag
+    t.nodes[id].style = n.style
     if n.extra == 0 { return }
     let theirs: uq.yaml.Extra = t.extra(value)
     let mine: uq.yaml.Extra = t.extra(id)
@@ -216,34 +154,32 @@ priv fn replace_look(mut t: uq.yaml.Tree, id: u32, value: u32) {
 
 /// Merges a map into a node: arrays grow, other values are replaced.
 priv fn Reader.merge(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], id: u32, map: u32) fails { uq.Bad } {
-    if !(t.kind(id) is .Map) {
-        r.keys.forget(t, src, id)
-        t.set_child(id, 0)
-        t.set_text(id, uq.yaml.Text {})
+    if !(t.nodes[id].kind is .Map) {
+        r.keys.forget(mut t, id)
+        t.nodes[id].child = 0
+        t.nodes[id].text = uq.yaml.Text {}
     }
     replace_look(mut t, id, map)
-    let k: u32 = t.child(map)
-    t.set_child(map, 0)
+    let k: u32 = t.nodes[map].child
     while k != 0 {
-        let v: u32 = t.next(k)
-        let next: u32 = t.next(v)
-        let f: uq.yaml.Found = r.keys.find(t, src, id, t.text(k))
-        if f.key == 0 { r.keys.add(mut t, src, id, f.last, t.text(k), v) }
-        else { r.merge_value(mut t, src, t.next(f.key), v)? }
+        let v: u32 = t.nodes[k].next
+        let next: u32 = t.nodes[v].next
+        let f: uq.yaml.Found = r.keys.find(t, src, id, t.nodes[k].text)
+        if f.key == 0 { r.keys.add(mut t, src, id, f.last, t.nodes[k].text, v) }
+        else { r.merge_value(mut t, src, t.nodes[f.key].next, v)? }
         k = next
     }
 }
 
 priv fn Reader.merge_value(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], id: u32, value: u32) fails { uq.Bad } {
-    let kind: uq.yaml.Kind = t.kind(value)
+    let kind: uq.yaml.Kind = t.nodes[value].kind
     if kind is .Map { return r.merge(mut t, src, id, value)? }
-    if kind is .Scalar || t.tag(id) == uq.yaml.TAG_NULL { return r.replace(mut t, src, id, value) }
-    if !(t.kind(id) is .Seq) { fail uq.Bad { msg: "a TOML array in the place of another value" } }
+    if kind is .Scalar || t.nodes[id].tag == uq.yaml.TAG_NULL { return r.replace(mut t, id, value) }
+    if !(t.nodes[id].kind is .Seq) { fail uq.Bad { msg: "a TOML array in the place of another value" } }
     let last: u32 = r.last_item(t, id)
-    let k: u32 = t.child(value)
-    t.set_child(value, 0)
+    let k: u32 = t.nodes[value].child
     while k != 0 {
-        let next: u32 = t.next(k)
+        let next: u32 = t.nodes[k].next
         add_item(mut t, id, last, k)
         last = k
         k = next
@@ -252,20 +188,6 @@ priv fn Reader.merge_value(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], id: u3
 }
 
 // With the operators, for documents that need it.
-
-/// Operators look at parents and keys, and what they copy keeps its place.
-priv fn Reader.link_all(mut r: Reader, mut t: uq.yaml.Tree) {
-    r.spans.again = true
-    if r.spans.first { r.spans = Spans { again: true, inner: Map.new() } }
-    if r.spans.on && !r.spans.copied {
-        r.spans.copied = true
-        t.place()
-        for p in r.spans.places { t.set_pos(p.node, p.at) }
-    }
-    if t.is_linked() { return }
-    t.fresh = true
-    t.link()
-}
 
 /// Every inline table goes through `*`, only those right in an array don't.
 priv fn untangle(mut e: uq.Eval, id: u32) needs { uq.World } fails { uq.Bad, uq.Unsupported } {
@@ -277,7 +199,7 @@ priv fn untangle(mut e: uq.Eval, id: u32) needs { uq.World } fails { uq.Bad, uq.
         if map && is_inline(e.t, v) {
             let null: u32 = e.t.add(uq.yaml.Node { tag: uq.yaml.TAG_NULL })
             let new: u32 = e.multiply(uq.Ctx {}, null, v, uq.APPEND | uq.NO_ALIAS)?
-            e.t.set_child(v, 0)
+            e.t.nodes[v].child = 0
             e.update(v, new, 0)?
         }
         k = e.next(v)

@@ -7,10 +7,10 @@ priv fn test_node(mut t: Tree, up: u32, n: Node, text: str, x: Extra) -> u32 {
     let id: u32 = t.add(m)
     t.set_extra(id, x)
     if up == 0 { return id }
-    if t.child(up) == 0 { t.set_child(up, id); return id }
-    let last: u32 = t.child(up)
-    while t.next(last) != 0 { last = t.next(last) }
-    t.set_next(last, id)
+    if t.nodes[up].child == 0 { t.nodes[up].child = id; return id }
+    let last: u32 = t.nodes[up].child
+    while t.nodes[last].next != 0 { last = t.nodes[last].next }
+    t.nodes[last].next = id
     id
 }
 
@@ -61,9 +61,9 @@ test "text blocks" {
 test "bytes that are not text become base64" {
     let t: Tree = Tree.new()
     let id: u32 = t.add(Node {})
-    t.set_text(id, t.keep([0xff, 0x00]))
+    t.nodes[id].text = t.keep([0xff, 0x00])
     assert print_tree(t, id, Look {})? == "!!binary /wA=\n"
-    t.set_text(id, t.keep([0xff, 0x0a]))
+    t.nodes[id].text = t.keep([0xff, 0x0a])
     assert print_tree(t, id, Look {})? == "!!binary /wo=\n"
 }
 
@@ -86,7 +86,7 @@ test "comments, indentation and nesting" {
     assert print_tree(t, root, Look {})? == "# head\na:\n  - 1 # line\n  - b: []\n    c:\n# foot\n\nd: 2\n"
     assert print_tree(t, root, Look { indent: 4 })? == "# head\na:\n    - 1 # line\n    - b: []\n      c:\n# foot\n\nd: 2\n"
     assert print_tree(t, root, Look { compact: true })? == "# head\na:\n- 1 # line\n- b: []\n  c:\n# foot\n\nd: 2\n"
-    t.set_style(root, FLOW)
+    t.nodes[root].style = FLOW
     t.set_extra(root, Extra {})
     assert print_tree(t, item, Look {})? == "b: []\nc:\n"
 }

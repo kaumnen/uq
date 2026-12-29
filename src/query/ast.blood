@@ -40,8 +40,6 @@ pub enum Op {
     /// like `Assign` without content and value, only made by other operators
     AssignAttributes
     AssignStyle, AssignTag, AssignComment, AssignAnchor, AssignAlias
-    /// what `-P` does, `rhs` does the same as an expression
-    Tidy
 
     Select, Has, Length, Keys, Contains, Map, Filter, MapValues, Pick, Omit, With, Eval, Error, Delete
     ToEntries, FromEntries, WithEntries, SplitDoc, Pivot

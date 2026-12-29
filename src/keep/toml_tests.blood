@@ -5,18 +5,15 @@ priv fn toml_edited(file: str, want: str) -> str needs { World } {
     let old: Eval = Eval.new()
     let new: Eval = Eval.new()
     let back: Eval = Eval.new()
-    old.src = std.bytes.of_str(file)
-    new.src = std.bytes.of_str(want)
     try {
-        let a: (u32, toml.Spans) = read_toml(mut old, false)?
-        let b: u32 = read_toml(mut new, false)?.0
+        let a: (u32, toml.Spans) = read_toml(mut old, file)?
+        let b: u32 = read_toml(mut new, want)?.0
         // nothing in `new` is a node of `old`
-        let far: u32 = new.t.len().to_u32()
+        let far: u32 = new.t.nodes.len().to_u32()
         let x: keep.Toml = keep.Toml.new(std.bytes.of_str(file), std.mem.replace(mut old.t, yaml.Tree.new()), move a.1, a.0, far
             std.mem.replace(mut new.t, yaml.Tree.new()), std.mem.take(mut new.src), b, "")
         let out: str = std.text.from_utf8_lossy(x.edited()?.view_of())
-        back.src = std.bytes.of_str(out)
-        let c: (u32, toml.Spans) = read_toml(mut back, false)?
+        let c: (u32, toml.Spans) = read_toml(mut back, out)?
         if x.is_right(std.mem.take(mut back.src), std.mem.replace(mut back.t, yaml.Tree.new()), move c.1, c.0) { out } else { "wrong" }
     } catch {
         Bad { .. } => "bad"
@@ -34,50 +31,6 @@ test "toml edits keep the rest" {
         assert toml_edited("[a]\nb  = 1\n\n[c]\nd = 1\n", "[a]\nb = 1\ne = 2\n[c]\nd = 1\n") == "[a]\nb  = 1\ne  = 2\n\n[c]\nd = 1\n"
         assert toml_edited("[a]\nb  = 1\n\n[c]\nd = 1\n", "[c]\nd = 1\n") == "[c]\nd = 1\n"
         assert toml_edited("a  = 1\r\nb = 2", "a = 1\nb = 3\n") == "a  = 1\r\nb = 3"
-    }
-}
-
-/// `file` after `expr`, the way `-i` does it: with a copy of the tree from before.
-priv fn toml_changed(file: str, expr: str) -> str needs { World } {
-    let e: Eval = Eval.new()
-    try {
-        let exp: u32 = e.parse(expr)?
-        e.src = std.bytes.of_str(file)
-        let a: (u32, toml.Spans) = read_toml(mut e, false)?
-        let old: yaml.Tree = e.t.twin()
-        let c: Ctx = e.list(Ctx {}, [a.0])
-        let r: Ctx = run(mut e, c, exp)?
-        let x: keep.Toml = keep.Toml.new([], move old, move a.1, a.0, a.0, std.mem.replace(mut e.t, yaml.Tree.new()), std.mem.take(mut e.src), e.pool[r.at], expr)
-        x.share(file.len())
-        if edit_toml(mut x) is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "no way" }
-    } catch {
-        Bad { .. } => "bad"
-        Unsupported { .. } => "bad"
-    }
-}
-
-test "toml edits only look at what changed" {
-    provide { Sealed } {
-        let file: str = "a = 1\n[[b]]\nc  = 1\n[b.d]\ne = 1\n[[b]]\nc  = 2\n[f]\ng = 1\n"
-        assert toml_changed(file, ".") == file
-        assert toml_changed(file, ".b[1].c = 3") == file.replace("c  = 2", "c  = 3")
-        assert toml_changed(file, ".b[0].d.e = 3") == file.replace("e = 1", "e = 3")
-        // another item comes in the place of one that is the same as before
-        assert toml_changed(file, ".b = [{\"c\": 5}]") == "a = 1\n[[b]]\nc  = 5\n[f]\ng = 1\n"
-    }
-}
-
-test "the memory of a tree can be used again" {
-    provide { Sealed } {
-        let e: Eval = Eval.new()
-        e.src = std.bytes.of_str("a = 1\n\"b\\n\" = [1, 2]\n")
-        let _: Option<u32> = try { toml.read_all(mut e)?.0 } catch { Bad { .. } | Unsupported { .. } => .None }
-        let t: yaml.Tree = e.t.twin()
-        let new: Eval = Eval.new()
-        t.reuse(new.keep)
-        new.t = move t
-        assert new.t.len() == 1
-        assert new.t.bytes("", new.null).eq("null")
     }
 }
 

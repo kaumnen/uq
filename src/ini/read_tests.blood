@@ -42,6 +42,6 @@ test "ini flags" {
     let t: yaml.Tree = yaml.Tree.new()
     let src: [u8] = "a:b = 'c'\n"
     let o: ini.Options = ini.Options { delimiters: "=", keep_quotes: true }
-    let k: yaml.Node = t.node(t.child(ini.read(src, 0, o, mut t)?))
-    assert t.bytes(src, k.text).eq("a:b") && t.bytes(src, t.text(k.next)).eq("'c'")
+    let k: yaml.Node = t.nodes[t.nodes[ini.read(src, 0, o, mut t)?].child]
+    assert t.bytes(src, k.text).eq("a:b") && t.bytes(src, t.nodes[k.next].text).eq("'c'")
 }

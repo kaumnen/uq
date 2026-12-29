@@ -29,11 +29,10 @@ priv const LAST: u8 = 4
 
 /// A document as it was read.
 pub struct Before {
-    /// its nodes, `Tree.old` knows how they were
-    priv nodes_from: u32 = 0
-    priv nodes_to: u32 = 0
+    priv nodes: Vec<uq.yaml.Node> = []
     priv extras: Vec<uq.yaml.Extra> = []
-    /// the first one in the list above
+    /// the first node and extra in the lists above
+    priv nodes_from: u32 = 0
     priv extras_from: u32 = 0
     priv ends: Vec<u32> = []
     priv root: u32 = 0
@@ -44,8 +43,6 @@ pub struct Before {
     priv marks_to: u64 = 0
     /// the sums of comments that belong to nothing, see `Keep.is_stray`
     priv strays: Option<std.Set<u64>> = .None
-    /// without anchors
-    priv plain: bool = false
 }
 
 pub struct Keep {
@@ -60,12 +57,6 @@ pub struct Keep {
     priv start: u64 = 0
     priv b: Before = Before {}
     priv edits: Vec<Edit> = []
-    /// what doesn't have to be read again, and what is there for it
-    priv skips: Vec<Edit> = []
-    /// the new text needs one more line break
-    priv more: bool = false
-    /// where the edits are, see `Keep.sort_edits`
-    priv order: Vec<(u64, u64)> = []
     /// text of the edits
     priv text: std.bytes.Bytes
     priv look: uq.yaml.Look = uq.yaml.Look {}
@@ -131,26 +122,28 @@ priv fn with_cr(b: [u8], mut out: std.bytes.Bytes) {
 }
 
 /// Remembers the document that `p` just read. `from` is how big the tree was before.
-pub fn Keep.remember(mut k: Keep, mut p: uq.yaml.Parser, mut t: uq.yaml.Tree, root: u32, extras_from: u64) {
-    let b: Before = Before { nodes_from: p.ends_from, nodes_to: t.len().to_u32(), extras_from: extras_from.to_u32(), root: root, at: p.doc_at, plain: !p.has_anchors() }
-    k.watch(mut t, p.ends_from)
+pub fn Keep.remember(mut k: Keep, mut p: uq.yaml.Parser, t: uq.yaml.Tree, root: u32, extras_from: u64) {
+    let from: u64 = p.ends_from.to_u64()
+    let b: Before = Before { nodes_from: p.ends_from, extras_from: extras_from.to_u32(), root: root, at: p.doc_at }
+    b.nodes = k.copy_nodes(t, from)
     b.extras = t.extras.view_of()[extras_from..t.extras.len()].to_vec()
     b.ends = std.mem.take(mut p.ends)
     let marks: Vec<uq.yaml.Text> = std.mem.take(mut p.marks)
-    // the reader can look ahead to a comment and then read it again for this document
-    while marks.len() > 0 && k.marks.len() > 0 && k.marks[k.marks.len() - 1].at >= marks[0].at { k.marks.truncate(k.marks.len() - 1) }
-    for i in 0..k.docs.len() { k.docs[i].marks_to = std.num.min(k.docs[i].marks_to, k.marks.len()) }
     b.marks_from = k.marks.len()
     b.marks_to = b.marks_from + marks.len()
     k.docs.push(move b)
     k.marks.append_move(move marks)
 }
 
-/// Follows what happens to the nodes from number `from` on. The new text gets as much room when it is read.
-pub fn Keep.watch(mut k: Keep, mut t: uq.yaml.Tree, from: u32) {
-    let n: u64 = t.len() - from.to_u64()
-    k.room = std.num.max(k.room, n + n / 64 + 64)
-    t.watch()
+/// The nodes from number `from` on, with room for some more. The new text gets as much room when it is read, so that it can
+/// use the same memory again.
+pub fn Keep.copy_nodes(mut k: Keep, t: uq.yaml.Tree, from: u64) -> Vec<uq.yaml.Node> {
+    let n: u64 = t.nodes.len() - from
+    let room: u64 = n + n / 64 + 64
+    let out: Vec<uq.yaml.Node> = Vec.with_capacity(room)
+    for i in from..t.nodes.len() { out.push(t.nodes[i]) }
+    k.room = std.num.max(k.room, room)
+    out
 }
 
 /// Goes to document `i`.
@@ -159,7 +152,7 @@ priv fn Keep.open(mut k: Keep, t: uq.yaml.Tree, s: [u8], i: u64, out: bool) {
     if i == 0 {
         let nl: u64 = std.bytes.find_byte(s, 0, s.len, '\n')
         k.crlf = nl < s.len && nl > 0 && s[nl - 1] == '\r'
-        k.start = std.num.min(k.node(t, k.b.root).pos.to_u64(), s.len)
+        k.start = std.num.min(k.node(k.b.root).pos.to_u64(), s.len)
         k.gone = lead_notes(s[0..k.start])
     }
     for x in k.b.extras { for c in [x.head, x.line, x.foot] { k.gone = add(k.gone, sum_notes(t.bytes(s, c))) } }
@@ -174,24 +167,22 @@ pub fn Keep.drop(mut k: Keep, t: uq.yaml.Tree, s: [u8], i: u64) { if k.on { k.op
 pub fn Keep.compare(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], i: u64, root: u32, lead: uq.yaml.Text) {
     if !k.on { return }
     k.open(t, s, i, false)
-    let .Some(all) = k.all_notes(t, s, root) else { k.on = false; return }
-    let notes: u64 = add(lead_notes(t.bytes(s, lead)), all)
-    k.come = add(k.come, notes)
-    k.strip = notes == 0 && k.lost_notes(t, root)
+    let sum: Sum = Sum { notes: lead_notes(t.bytes(s, lead)) }
+    if !sum.add(t, s, root, 0) { k.on = false; return }
+    k.sums.push(sum.nodes)
+    k.come = add(k.come, sum.notes)
+    k.strip = sum.notes == 0 && k.lost_notes(t, root)
     if k.strip { k.wiped = true }
-    try { k.root(mut t, s, root)? } catch { NoWay {} => { k.on = false; return } }
-    k.sort_edits()
-    let sum: Sum = Sum {}
-    if k.short_sum(mut sum, t, s, root, 0) { k.sums.push(sum.nodes) } else { k.on = false }
+    try { k.root(mut t, s, root)? } catch { NoWay {} => { k.on = false } }
 }
 
 /// Is there still something that had a comment before? Then the expression removed it, and didn't only replace what it was on.
 pub fn Keep.lost_notes(k: Keep, t: uq.yaml.Tree, root: u32) -> bool {
     let had: Map<u64, u32> = Map.new()
-    let any: bool = false
-    for x in k.b.extras { if has_notes(x) { any = true } }
-    for id in k.b.nodes_from..(if any { k.b.nodes_to } else { k.b.nodes_from }) {
-        if has_notes(k.extra(t, id)) { had.insert(place(k.node(t, id)), id) }
+    for i in 0..k.b.nodes.len() {
+        let id: u32 = k.b.nodes_from + i.to_u32()
+        let x: uq.yaml.Extra = k.extra(id)
+        if x.head.len + x.line.len + x.foot.len > 0 { had.insert(place(k.b.nodes[i]), id) }
     }
     // only what is above the first document is left
     if had.len() == 0 { return k.gone != 0 && k.starts.len() == 1 }
@@ -199,13 +190,13 @@ pub fn Keep.lost_notes(k: Keep, t: uq.yaml.Tree, root: u32) -> bool {
     while todo.len() > 0 {
         let id: u32 = todo[todo.len() - 1]
         todo.truncate(todo.len() - 1)
-        let n: uq.yaml.Node = t.node(id)
+        let n: uq.yaml.Node = t.nodes[id]
         if n.pos < uq.yaml.FAR_POS && had.lookup(place(n)) is .Some(old) {
             // a new value can be where the first key was
-            if (k.node(t, old).key == uq.yaml.IS_KEY) == (n.key == uq.yaml.IS_KEY) { return true }
+            if (k.node(old).key == uq.yaml.IS_KEY) == (n.key == uq.yaml.IS_KEY) { return true }
         }
         let c: u32 = if is_list(n) { n.child } else { 0 }
-        while c != 0 { todo.push(c); c = t.next(c) }
+        while c != 0 { todo.push(c); c = t.nodes[c].next }
     }
     false
 }
@@ -215,8 +206,8 @@ priv fn place(n: uq.yaml.Node) -> u64 { n.pos.to_u64() * 2 + (if is_list(n) { 1 
 
 pub fn Keep.root(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], id: u32) fails { NoWay } {
     let old: u32 = k.b.root
-    let a: uq.yaml.Node = k.node(t, old)
-    let b: uq.yaml.Node = t.node(id)
+    let a: uq.yaml.Node = k.node(old)
+    let b: uq.yaml.Node = t.nodes[id]
     if !k.strip && !(k.same_notes(t, s, old, id)) { fail NoWay {} }
     let list: bool = is_list(a)
     if !list && !is_list(b) {
@@ -231,61 +222,42 @@ pub fn Keep.root(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], id: u32) fails { NoW
     if a.style & uq.yaml.FLOW != 0 { k.flow(mut t, s, old, id)? } else { k.block(mut t, s, old, id)? }
 }
 
-/// Checks that the edits make what the expression made.
-pub fn Keep.finish(mut k: Keep, t: uq.yaml.Tree, s: [u8], header: bool) -> bool {
-    if k.sums.len() == 0 { return false }
-    try { k.drop_docs(s)? } catch { NoWay {} => return false }
-    if k.edits.len() > 0 && has_odd_breaks(s) { return false }
+/// The new text, or `.None` when it is not what the expression made.
+pub fn Keep.finish(mut k: Keep, s: [u8], header: bool) -> Option<std.bytes.Bytes> {
+    if k.sums.len() == 0 { return .None }
+    try { k.drop_docs(s)? } catch { NoWay {} => return .None }
+    if k.edits.len() > 0 && has_odd_breaks(s) { return .None }
     if k.come == 0 && k.wiped { k.strip_notes(s) } else {
-        k.notes = add(lead_notes(s[0..k.start]), k.mark_notes(s))
+        k.notes = add(lead_notes(s[0..k.start]), mark_notes(s, k.marks))
         k.notes = add(take(k.notes, k.gone), k.come)
     }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len + k.text.len())
     let full: bool = s.len == 0 || s[s.len - 1] == '\n'
-    let open: u64 = if full { NOWHERE } else { k.open_block(t, s) }
+    let open: u64 = if full { NOWHERE } else { k.open_block(s) }
+    let edits: Vec<Edit> = if open == NOWHERE { [] } else { k.edits.clone() }
     // frees the old document before the new text is read
     k.b = Before {}
-    try {
-        k.short_text(s, mut out)?
-        if k.is_right(out.view_of(), header) { return true }
-        if full { return false }
-        // a text block at the end needs it
-        out.push_byte('\n')
-        k.more = true
-        if k.is_right(out.view_of(), header) { return true }
-        if open == NOWHERE { return false }
-        // the text of one that was there has none, also with something below it
-        k.more = false
-        let text: uq.yaml.Text = k.put("-")
-        k.edits.push(Edit { at: open, end: open, text: text, rank: VALUE })
-        k.short_text(s, mut out)?
-        k.is_right(out.view_of(), header)
-    } catch { NoWay {} => false }
-}
-
-/// The new text, after `finish` or `finish_json` gave true.
-pub fn Keep.new_text(mut k: Keep, s: [u8]) -> Option<std.bytes.Bytes> {
-    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len + k.text.len() + 1)
     try { k.apply(s, 0, s.len, 0, mut out)? } catch { NoWay {} => return .None }
-    if k.more { out.push_byte('\n') }
-    .Some(move out)
-}
-
-/// The new text with the stand-ins.
-pub fn Keep.short_text(mut k: Keep, s: [u8], mut out: std.bytes.Bytes) fails { NoWay } {
-    let edits: Vec<Edit> = k.edits.clone()
-    k.edits.append_copy(k.skips)
-    out.clear()
-    let r: bool = try { k.apply(s, 0, s.len, 0, mut out)?; true } catch { NoWay {} => false }
+    if k.is_right(out.view_of(), header) { return .Some(move out) }
+    if full { return .None }
+    // a text block at the end needs it
+    out.push_byte('\n')
+    if k.is_right(out.view_of(), header) { return .Some(move out) }
+    if open == NOWHERE { return .None }
+    // the text of one that was there has none, also with something below it
     k.edits = move edits
-    if !r { fail NoWay {} }
+    let text: uq.yaml.Text = k.put("-")
+    k.edits.push(Edit { at: open, end: open, text: text, rank: VALUE })
+    out.clear()
+    try { k.apply(s, 0, s.len, 0, mut out)? } catch { NoWay {} => return .None }
+    if k.is_right(out.view_of(), header) { .Some(move out) } else { .None }
 }
 
 /// Behind the `|` or `>` of the last text block, `NOWHERE` when there is none or it has a `-` or `+`.
-priv fn Keep.open_block(k: Keep, t: uq.yaml.Tree, s: [u8]) -> u64 {
+priv fn Keep.open_block(k: Keep, s: [u8]) -> u64 {
     let at: u64 = NOWHERE
-    for id in k.b.nodes_from..k.b.nodes_to {
-        let n: uq.yaml.Node = k.node(t, id)
+    for i in 0..k.b.nodes.len() {
+        let n: uq.yaml.Node = k.b.nodes[i]
         if n.pos >= uq.yaml.FAR_POS || is_list(n) || n.style & (uq.yaml.LITERAL | uq.yaml.FOLDED) == 0 { continue }
         if at == NOWHERE || n.pos.to_u64() > at { at = n.pos.to_u64() }
     }
@@ -338,10 +310,10 @@ pub fn Keep.apply(mut k: Keep, s: [u8], from: u64, to: u64, first: u64, mut out:
 
 // What is where in the old document.
 
-pub fn Keep.node(k: Keep, t: uq.yaml.Tree, id: u32) -> uq.yaml.Node { t.old(id, k.b.extras, k.b.extras_from) }
+pub fn Keep.node(k: Keep, id: u32) -> uq.yaml.Node { k.b.nodes[id - k.b.nodes_from] }
 
-pub fn Keep.extra(k: Keep, t: uq.yaml.Tree, id: u32) -> uq.yaml.Extra {
-    let i: u32 = k.node(t, id).extra
+pub fn Keep.extra(k: Keep, id: u32) -> uq.yaml.Extra {
+    let i: u32 = k.node(id).extra
     if i == 0 { uq.yaml.Extra {} } else { k.b.extras[i - k.b.extras_from] }
 }
 

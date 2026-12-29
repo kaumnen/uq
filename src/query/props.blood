@@ -134,7 +134,7 @@ pub fn Eval.keys_to_text(mut e: Eval, id: u32) fails { Unsupported } {
     let is_key: bool = e.kind(id) is .Map
     let k: u32 = e.first(id)
     while k != 0 {
-        if is_key && e.tag(k) != yaml.TAG_STR { e.touch(k)?; e.t.set_tag(k, yaml.TAG_STR) }
+        if is_key && e.tag(k) != yaml.TAG_STR { e.touch(k)?; e.t.nodes[k].tag = yaml.TAG_STR }
         e.keys_to_text(k)?
         k = e.next(k)
         if e.kind(id) is .Map { is_key = !is_key }
@@ -146,7 +146,7 @@ priv fn Eval.collect_props(mut e: Eval, mut p: Props, id: u32, key: u32, quote: 
     needs { std.sys.Env } fails { Bad, Unsupported } {
     let kind: yaml.Kind = e.kind(id)
     if kind is .Alias {
-        let to: u32 = e.t.child(id)
+        let to: u32 = e.t.nodes[id].child
         if to == 0 { fail Unsupported { what: "an alias that points nowhere" } }
         return e.collect_props(mut p, to, 0, quote, mut path)?
     }
@@ -179,7 +179,7 @@ priv fn Eval.set_prop(mut e: Eval, mut p: Props, id: u32, key: u32, quote: bool,
     if path.len() == 0 { return }
     let work: i64 = MAX_REF_WORK
     if i < old { e.check_refs(p, p.list[i], mut work)? }
-    let value: yaml.Text = if e.tag(id) == yaml.TAG_NULL { yaml.Text {} } else { e.t.text(id) }
+    let value: yaml.Text = if e.tag(id) == yaml.TAG_NULL { yaml.Text {} } else { e.t.nodes[id].text }
     if quote && std.bytes.find_byte(e.text(value), 0, value.len.to_u64(), ' ') < value.len.to_u64() {
         let b: std.bytes.Bytes = std.bytes.Bytes.new()
         put_go_quoted(e.text(value), mut b)?
@@ -192,7 +192,7 @@ priv fn Eval.set_prop(mut e: Eval, mut p: Props, id: u32, key: u32, quote: bool,
 
 /// Comments of a key and its value, each on its own lines.
 priv fn Eval.prop_note(mut e: Eval, id: u32, key: u32) -> yaml.Text {
-    if e.t.extra_id(id) == 0 && e.t.extra_id(key) == 0 { return yaml.Text {} }
+    if e.t.nodes[id].extra == 0 && e.t.nodes[key].extra == 0 { return yaml.Text {} }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let mine: yaml.Extra = e.t.extra(id)
     let theirs: yaml.Extra = e.t.extra(key)
@@ -260,8 +260,12 @@ priv fn read_prop_lines(b: [u8], mut p: Props, mut t: yaml.Tree) fails { Bad } {
     while i < b.len {
         if is_prop_space(b[i]) || is_break(b[i]) { i += 1; continue }
         if b[i] == '#' || b[i] == '!' {
-            i = push_prop_note(b, i, has_note, mut notes)
+            i += 1
+            while i < b.len && is_prop_space(b[i]) { i += 1 }
+            let end: u64 = std.bytes.find_byte2(b, i, b.len, '\n', '\r')
+            if has_note { notes.push_byte('\n') }
             has_note = true
+            while i < end { i += push_char(mut notes, b, i) }
             continue
         }
         buf.clear()
@@ -274,35 +278,18 @@ priv fn read_prop_lines(b: [u8], mut p: Props, mut t: yaml.Tree) fails { Bad } {
         while i < b.len && is_prop_space(b[i]) { i += 1 }
         if i < b.len && (b[i] == ':' || b[i] == '=') { i += 1 }
         while i < b.len && is_prop_space(b[i]) { i += 1 }
-        i = push_prop_value(b, i, mut buf)?
+        while i < b.len && !is_break(b[i]) {
+            if b[i] == '\\' && i + 1 < b.len && is_break(b[i + 1]) {
+                i += 2
+                while i < b.len && is_prop_space(b[i]) { i += 1 }
+            } else { i = push_prop_char(b, i, mut buf)? }
+        }
         p.list[at].value = t.keep(buf.view_of())
         if has_note { p.list[at].note = keep_notes(notes, mut t); p.list[at].has_note = true }
         notes.clear()
         has_note = false
     }
     if has_note { p.below = keep_notes(notes, mut t) }
-}
-
-/// Adds the comment at `from` without its sign, `more` when it is not the first. Gives where its line ends.
-priv fn push_prop_note(b: [u8], from: u64, more: bool, mut notes: std.bytes.Bytes) -> u64 {
-    let i: u64 = from + 1
-    while i < b.len && is_prop_space(b[i]) { i += 1 }
-    let end: u64 = std.bytes.find_byte2(b, i, b.len, '\n', '\r')
-    if more { notes.push_byte('\n') }
-    while i < end { i += push_char(mut notes, b, i) }
-    i
-}
-
-/// Adds the value at `from`, which can go on in the next lines, and gives where it ends.
-priv fn push_prop_value(b: [u8], from: u64, mut out: std.bytes.Bytes) -> u64 fails { Bad } {
-    let i: u64 = from
-    while i < b.len && !is_break(b[i]) {
-        if b[i] == '\\' && i + 1 < b.len && is_break(b[i + 1]) {
-            i += 2
-            while i < b.len && is_prop_space(b[i]) { i += 1 }
-        } else { i = push_prop_char(b, i, mut out)? }
-    }
-    i
 }
 
 /// Lines without `#` as a comment.
@@ -343,41 +330,13 @@ priv fn push_prop_char(b: [u8], i: u64, mut out: std.bytes.Bytes) -> u64 fails {
     i + 2
 }
 
-/// A map, none when there is no input. With `brackets` there may be indexes like `a[0]`. The nodes may have no links.
-pub fn Eval.read_props(mut e: Eval, x: yaml.Text, brackets: bool) -> Option<u32> needs { std.sys.Env } fails { Bad, Unsupported } {
-    if x.len == 0 { return .None }
-    let side: bool = x.at & yaml.SIDE != 0
-    // the side buffer grows, so what is in there has to be copied
-    let copy: Vec<u8> = if side { e.text(x).to_vec() } else { [] }
-    let before: yaml.Size = e.t.size()
-    let null: yaml.Text = e.null
-    let b: [u8] = if side { copy.view_of() } else { e.src.view_range(x.at.to_u64(), x.at.to_u64() + x.len.to_u64()) }
-    let r: PlainProps = PlainProps { base: x.at, null: null, wide: Map.new(), walk: b.len / 4 }
-    let plain: Option<u32> = r.read(b, mut e.t)
-    if plain is .None { e.t.cut(before) } else {
-        e.tame = r.tame
-        if !r.refs { return plain }
-    }
-    if !side { copy = e.text(x).to_vec() }
-    let len: u64 = e.t.side.len()
-    let p: Props = e.read_checked(copy)?
-    if plain is .None { return .Some(e.assign_props(p, brackets)?) }
-    // only the references had to be checked
-    e.t.side.truncate(len)
-    plain
-}
-
-/// All keys and values of `b`, fails when a reference in one goes wrong.
-priv fn Eval.read_checked(mut e: Eval, b: [u8]) -> Props needs { std.sys.Env } fails { Bad } {
+/// A map, none when there is no input. With `brackets` there may be indexes like `a[0]`.
+pub fn Eval.read_props(mut e: Eval, b: [u8], brackets: bool) -> Option<u32> needs { std.sys.Env } fails { Bad, Unsupported } {
+    if b.len == 0 { return .None }
     let p: Props = Props {}
     read_prop_lines(b, mut p, mut e.t)?
     let work: i64 = MAX_REF_WORK
     for i in 0..p.list.len() { e.check_refs(p, p.list[i], mut work)? }
-    p
-}
-
-/// A map from keys that can be anything.
-priv fn Eval.assign_props(mut e: Eval, p: Props, brackets: bool) -> u32 fails { Bad, Unsupported } {
     let root: u32 = e.t.add(yaml.Node { kind: .Map, tag: yaml.TAG_MAP })
     let mark: u64 = e.pool.len()
     let x: Spots = Spots { keys: yaml.Index.new(), items: Map.new() }
@@ -387,7 +346,7 @@ priv fn Eval.assign_props(mut e: Eval, p: Props, brackets: bool) -> u32 fails { 
         e.pool.truncate(mark)
     }
     if p.below.len > 0 { e.t.set_extra(root, yaml.Extra { foot: p.below }) }
-    root
+    .Some(root)
 }
 
 priv fn Eval.assign_prop(mut e: Eval, mut spots: Spots, root: u32, x: Prop, brackets: bool) fails { Bad, Unsupported } {
@@ -487,8 +446,8 @@ priv fn is_odd(key: [u8]) -> bool { is_glob(key) || contains(key, "<<") || conta
 priv fn Eval.prop_place(mut e: Eval, mut x: Spots, at: u32, s: Step, flags: u32) -> u32 fails { Bad, Unsupported } {
     if e.is_null(at) {
         // it was added on the way here, now it is known what it has to be
-        e.t.set_kind(at, if s.is_int { .Seq } else { .Map })
-        e.t.set_tag(at, 0)
+        e.t.nodes[at].kind = if s.is_int { .Seq } else { .Map }
+        e.t.nodes[at].tag = 0
     }
     if e.kind(at) is .Seq {
         if s.is_int { return e.prop_item(mut x, at, s.num)? }
@@ -506,7 +465,7 @@ priv fn Eval.prop_place(mut e: Eval, mut x: Spots, at: u32, s: Step, flags: u32)
         x.keys.add(mut e.t, e.src.view_of(), at, f.last, want, new)
         new
     }
-    if flags & WITH_KEYS != 0 { e.t.key(value) } else { value }
+    if flags & WITH_KEYS != 0 { e.t.nodes[value].key } else { value }
 }
 
 /// Item `index` of a list, it gets nulls up to there.
@@ -515,7 +474,7 @@ priv fn Eval.prop_item(mut e: Eval, mut x: Spots, list: u32, index: i64) -> u32 
     let count: u32 = x.items.lookup(by | COUNT) ?? 0
     if index >= count.to_i64() {
         if index > 50_000_000 { fail Unsupported { what: "an index this big" } }
-        if count == 0 { e.t.set_style(list, 0) }
+        if count == 0 { e.t.nodes[list].style = 0 }
         let w: Tail = Tail { parent: list, last: if count == 0 { 0 } else { x.items.lookup(by | (count - 1).to_u64()) ?? 0 }, count: count }
         let null: yaml.Text = e.null
         while index >= w.count.to_i64() {
@@ -529,287 +488,4 @@ priv fn Eval.prop_item(mut e: Eval, mut x: Spots, list: u32, index: i64) -> u32 
     let n: i64 = if index < 0 { index + count.to_i64() } else { index }
     if n < 0 { fail Bad { msg: "index [$index] out of range, array size is $count" } }
     x.items.lookup(by | n.to_u64()) ?? 0
-}
-
-// Reading plain files: every key is there once, and nothing in it stands for something else.
-
-/// A map or list on the way to a key.
-@derive(Copy)
-priv struct Branch {
-    priv node: u32
-    priv list: bool = false
-    /// where the names in it start in a key
-    priv from: u64 = 0
-    /// its last value, and how many it has
-    priv last: u32 = 0
-    priv count: u32 = 0
-}
-
-/// A part of a key.
-@derive(Copy)
-priv struct Part {
-    priv from: u64
-    priv to: u64
-    /// or -1 when it is a name
-    priv num: i64
-}
-
-/// Maps with more keys than this have them in `PlainProps.wide`.
-priv const FEW_KEYS: u32 = 16
-
-priv struct PlainProps {
-    /// where the input is in `src` or the side buffer
-    priv base: u32
-    priv null: yaml.Text
-    /// the way to the last key, without its value
-    priv way: Vec<Branch> = []
-    /// keys by the hash of their map and text
-    priv wide: Map<u64, u32>
-    /// over how many nodes the reader may still go to find the end of a map or list
-    priv walk: u64
-    /// `Eval.tame`
-    priv tame: bool = true
-    /// there are values with references
-    priv refs: bool = false
-}
-
-/// The root, or none when the file is not plain or has an error. The tree has some nodes more then.
-@overflow(wrap)
-priv fn PlainProps.read(mut r: PlainProps, b: [u8], mut t: yaml.Tree) -> Option<u32> {
-    let i: u64 = if std.bytes.starts_with(b, b"\xef\xbb\xbf") { 3 } else { 0 }
-    let root: u32 = t.add_holder(.Map, yaml.TAG_MAP, 0)
-    t.fresh = true
-    r.way.push(Branch { node: root })
-    let notes: std.bytes.Bytes = std.bytes.Bytes.new()
-    let has_note: bool = false
-    // the last key
-    let old: u64 = 0
-    let old_end: u64 = 0
-    while i < b.len {
-        let c: u8 = b[i]
-        if is_prop_space(c) || is_break(c) { i += 1; continue }
-        if c == '#' || c == '!' {
-            i = push_prop_note(b, i, has_note, mut notes)
-            has_note = true
-            continue
-        }
-        let from: u64 = i
-        let end: u64 = key_end(b, i)
-        if end == from || end < b.len && !is_key_end(b[end]) { return .None }
-        let same: u64 = same_start(b, old, old_end, from, end)
-        while r.way[r.way.len() - 1].from > same { r.way.truncate(r.way.len() - 1) }
-        old = from
-        old_end = end
-        i = end
-        while i < b.len && is_prop_space(b[i]) { i += 1 }
-        if i < b.len && (b[i] == ':' || b[i] == '=') { i += 1 }
-        while i < b.len && is_prop_space(b[i]) { i += 1 }
-        let start: u64 = i
-        let value: yaml.Text = yaml.Text {}
-        i = value_end(b, i)
-        if i == b.len || is_break(b[i]) { value = yaml.Text { at: r.base + start.to_u32(), len: (i - start).to_u32() } } else {
-            // this may be a reference or a character that is written in another way
-            let side: u64 = t.side.len()
-            i = push_prop_value(b, start, mut t.side) catch { Bad { .. } => return .None }
-            if contains(t.side.view_range(side, t.side.len()), "$${") { r.refs = true }
-            value = yaml.Text { at: side.to_u32() | yaml.SIDE, len: (t.side.len() - side).to_u32() }
-        }
-        let id: u32 = t.add_text(value, yaml.TAG_STR, 0)
-        if value.len == 2 && t.bytes(b, if value.at & yaml.SIDE == 0 { yaml.Text { at: start.to_u32(), len: 2 } } else { value }).eq("<<") {
-            t.set_tag(id, yaml.TAG_MERGE)
-            r.tame = false
-        }
-        let .Some(owner) = r.put(b, from, end, id, mut t) else { return .None }
-        if has_note {
-            let note: yaml.Text = keep_notes(notes, mut t)
-            t.set_extra(owner, yaml.Extra { head: note })
-            notes.clear()
-            has_note = false
-        }
-    }
-    if has_note {
-        let note: yaml.Text = keep_notes(notes, mut t)
-        t.set_extra(root, yaml.Extra { foot: note })
-    }
-    .Some(root)
-}
-
-/// Puts a value at `b[from..end]` and gives the node for its comments. None when the place is there already or can't be.
-@overflow(wrap)
-priv fn PlainProps.put(mut r: PlainProps, b: [u8], from: u64, end: u64, id: u32, mut t: yaml.Tree) -> Option<u32> {
-    let top: u64 = r.way.len() - 1
-    let w: Branch = r.way[top]
-    let .Some(p) = prop_part(b, from + w.from, end) else { return .None }
-    loop {
-        let found: u32 = 0
-        if w.list {
-            if p.num < 0 || p.num > w.count.to_i64() { return .None }
-            if p.num < w.count.to_i64() {
-                if p.to == end { return .None }
-                found = r.item(w, p.num.to_u32(), t)
-                if found == 0 { return .None }
-            }
-        } else {
-            let .Some(key) = r.find(b, w, p, t) else { return .None }
-            if key != 0 { found = t.next(key) }
-        }
-        let owner: u32 = 0
-        let next: Part = p
-        if p.to < end {
-            let .Some(other) = prop_part(b, p.to + 1, end) else { return .None }
-            next = other
-        }
-        let inner: Branch = Branch { node: id, from: p.to + 1 - from }
-        if found == 0 {
-            if p.to < end {
-                let null: yaml.Text = r.null
-                inner.list = next.num >= 0
-                inner.node = t.add_bare(yaml.Node { kind: if inner.list { .Seq } else { .Map }, text: null })
-            }
-            owner = inner.node
-            if !w.list {
-                owner = t.add_text(yaml.Text { at: r.base + p.from.to_u32(), len: (p.to - p.from).to_u32() }, yaml.TAG_STR, inner.node)
-            }
-            if w.last == 0 { t.set_child(w.node, owner) } else { t.set_next(w.last, owner) }
-            w.last = inner.node
-            w.count += 1
-            if !w.list && w.count >= FEW_KEYS && !r.index(b, w, owner, t) { return .None }
-            r.way[top] = w
-            if p.to == end { return .Some(owner) }
-        } else {
-            if p.to == end || t.kind(found) is .Scalar { return .None }
-            inner.node = found
-            inner.list = t.kind(found) is .Seq
-            if !r.walk_to_end(mut inner, t) { return .None }
-        }
-        r.way.push(inner)
-        top += 1
-        w = inner
-        p = next
-    }
-}
-
-/// The part of a key that starts at `from`, none when it is empty or a number that is written in another way.
-@inline
-@overflow(wrap)
-priv fn prop_part(b: [u8], from: u64, end: u64) -> Option<Part> {
-    let to: u64 = from
-    let n: u64 = 0
-    let number: bool = true
-    while to < end && b[to] != '.' {
-        let d: u8 = b[to] - '0'
-        number = number && d < 10
-        if number { n = n * 10 + d.to_u64() }
-        to += 1
-    }
-    if to == from || b[from] == '-' || b[from] == '+' { return .None }
-    if !number { return .Some(Part { from, to, num: -1 }) }
-    if to - from > 9 || b[from] == '0' && to - from > 1 { return .None }
-    .Some(Part { from, to, num: n.to_i64() })
-}
-
-/// The key of a map with this name, 0 for a new one. None when it can't tell.
-@inline
-priv fn PlainProps.find(r: PlainProps, b: [u8], w: Branch, p: Part, t: yaml.Tree) -> Option<u32> {
-    let name: [u8] = b[p.from..p.to]
-    if w.count >= FEW_KEYS {
-        let key: u32 = r.wide.lookup(key_hash(w.node, name)) ?? 0
-        return if key == 0 || r.name(b, key, t).eq(name) { .Some(key) } else { .None }
-    }
-    let k: u32 = t.child(w.node)
-    while k != 0 && !r.name(b, k, t).eq(name) { k = t.next(t.next(k)) }
-    .Some(k)
-}
-
-@inline
-priv fn PlainProps.name(r: PlainProps, b: [u8], key: u32, t: yaml.Tree) -> [u8] from { b } {
-    let x: yaml.Text = t.text(key)
-    let at: u64 = (x.at - r.base).to_u64()
-    b[at..at + x.len.to_u64()]
-}
-
-@overflow(wrap)
-priv fn key_hash(map: u32, name: [u8]) -> u64 {
-    let h: u64 = 0xcbf2_9ce4_8422_2325 ^ map.to_u64()
-    for c in name { h = (h ^ c.to_u64()) * 0x100_0000_01b3 }
-    h
-}
-
-/// Remembers where the last key of a big map is, and all others when it has just become big. False when two have the same hash.
-priv fn PlainProps.index(mut r: PlainProps, b: [u8], w: Branch, last: u32, t: yaml.Tree) -> bool {
-    let k: u32 = if w.count == FEW_KEYS { t.child(w.node) } else { last }
-    while k != 0 {
-        let hash: u64 = key_hash(w.node, r.name(b, k, t))
-        if r.wide.lookup(hash) is .Some(_) { return false }
-        r.wide.insert(hash, k)
-        k = t.next(t.next(k))
-    }
-    true
-}
-
-/// Item `n` of a list, 0 when it is too far away.
-priv fn PlainProps.item(mut r: PlainProps, w: Branch, n: u32, t: yaml.Tree) -> u32 {
-    if r.walk < n.to_u64() { return 0 }
-    r.walk -= n.to_u64()
-    let k: u32 = t.child(w.node)
-    for _ in 0..n { k = t.next(k) }
-    k
-}
-
-/// Finds the last value of a map or list that gets more, false when it is too far away.
-priv fn PlainProps.walk_to_end(mut r: PlainProps, mut w: Branch, t: yaml.Tree) -> bool {
-    let k: u32 = t.child(w.node)
-    while k != 0 {
-        if r.walk == 0 { return false }
-        r.walk -= 1
-        w.last = if w.list { k } else { t.next(k) }
-        w.count += 1
-        k = t.next(w.last)
-    }
-    true
-}
-
-priv fn is_key_end(c: u8) -> bool { is_prop_space(c) || is_break(c) || c == ':' || c == '=' }
-
-/// Where a key ends, or the first character that is not plain.
-@inline
-priv fn key_end(b: [u8], from: u64) -> u64 {
-    let i: u64 = from
-    while i + 16 <= b.len {
-        let v: simd<u8, 16> = std.simd.u8x16.load(b, i)
-        let m: u32 = ((v <= ' ') | (v == ':') | (v == '=') | (v == '\\') | (v == '*') | (v == '?') | (v == '<') | (v == '[') | (v > '~')).bitmask()
-        if m != 0 { return i + m.trailing_zeros().to_u64() }
-        i += 16
-    }
-    while i < b.len && b[i] > ' ' && b[i] <= '~' && std.bytes.find_byte(":=\\*?<[", 0, 7, b[i]) == 7 { i += 1 }
-    i
-}
-
-/// Where a line ends, or something that is not plain text.
-@inline
-priv fn value_end(b: [u8], from: u64) -> u64 {
-    let i: u64 = from
-    while i + 16 <= b.len {
-        let v: simd<u8, 16> = std.simd.u8x16.load(b, i)
-        let m: u32 = ((v == '\n') | (v == '\r') | (v == '\\') | (v == '$') | (v >= 0x80)).bitmask()
-        if m != 0 { return i + m.trailing_zeros().to_u64() }
-        i += 16
-    }
-    while i < b.len && !is_break(b[i]) && b[i] != '\\' && b[i] != '$' && b[i] < 0x80 { i += 1 }
-    i
-}
-
-/// How many characters are the same at the start of two keys, the one at `to` is the later one.
-@inline
-@overflow(wrap)
-priv fn same_start(b: [u8], from: u64, from_end: u64, to: u64, to_end: u64) -> u64 {
-    let len: u64 = std.num.min(from_end - from, to_end - to)
-    let n: u64 = 0
-    while n < len && to + n + 16 <= b.len {
-        let m: u32 = (std.simd.u8x16.load(b, from + n) != std.simd.u8x16.load(b, to + n)).bitmask()
-        if m != 0 { return std.num.min(n + m.trailing_zeros().to_u64(), len) }
-        n += 16
-    }
-    while n < len && b[from + n] == b[to + n] { n += 1 }
-    std.num.min(n, len)
 }

@@ -302,9 +302,9 @@ priv fn Reader.add(mut r: Reader, n: uq.yaml.Node, key: bool, mut t: uq.yaml.Tre
     let depth: u64 = r.open.len()
     if depth == 0 { r.root = id; return id }
     let p: Level = r.open[depth - 1]
-    t.set_parent(id, p.node)
-    t.set_key(id, if key { uq.yaml.IS_KEY } else if p.map { p.entry } else { uq.yaml.AT_INDEX | p.count })
-    if p.last == 0 { t.set_child(p.node, id) } else { t.set_next(p.last, id) }
+    t.nodes[id].parent = p.node
+    t.nodes[id].key = if key { uq.yaml.IS_KEY } else if p.map { p.entry } else { uq.yaml.AT_INDEX | p.count }
+    if p.last == 0 { t.nodes[p.node].child = id } else { t.nodes[p.last].next = id }
     p.last = id
     if key || !p.map { p.entry = id; p.count += 1 }
     r.open[depth - 1] = p
@@ -418,21 +418,21 @@ priv fn Reader.close(mut r: Reader, b: [u8], to: u64, mut t: uq.yaml.Tree) fails
         r.open.truncate(r.open.len() - 1)
         if !p.map { continue }
         let known: Map<u64, u32> = Map.new()
-        let k: u32 = t.child(p.node)
+        let k: u32 = t.nodes[p.node].child
         while k != 0 {
-            let key: [u8] = r.bytes(b, t, t.text(k))
-            let same: u32 = t.child(p.node)
+            let key: [u8] = r.bytes(b, t, t.nodes[k].text)
+            let same: u32 = t.nodes[p.node].child
             if p.count > FEW {
                 let hash: u64 = std.hash.xxh64(key, 0)
                 same = known.lookup(hash) ?? k
                 if same == k { known.insert(hash, k) }
             }
-            while same != k && !r.bytes(b, t, t.text(same)).eq(key) { same = if p.count > FEW { k } else { t.next(t.next(same)) } }
+            while same != k && !r.bytes(b, t, t.nodes[same].text).eq(key) { same = if p.count > FEW { k } else { t.nodes[t.nodes[same].next].next } }
             if same != k {
-                let at: u64 = if t.pos(k) >= uq.yaml.FAR_POS { 0 } else { (t.pos(k) - r.base).to_u64() }
+                let at: u64 = if t.nodes[k].pos >= uq.yaml.FAR_POS { 0 } else { (t.nodes[k].pos - r.base).to_u64() }
                 fail bad(b, at, "the key ${uq.shorten(key)} is there twice, again")
             }
-            k = t.next(t.next(k))
+            k = t.nodes[t.nodes[k].next].next
         }
     }
 }
@@ -475,7 +475,7 @@ priv fn Reader.inline_key(mut r: Reader, b: [u8], at: u64, to: u64, mut t: uq.ya
 priv fn Reader.inline(mut r: Reader, b: [u8], mut t: uq.yaml.Tree) -> u32 fails { uq.Bad } {
     let l: Line = r.line
     let floor: u64 = r.open.len()
-    let root: u32 = t.len().to_u32()
+    let root: u32 = t.nodes.len().to_u32()
     let i: u64 = l.text
     loop {
         // here a value starts

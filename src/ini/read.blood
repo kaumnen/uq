@@ -132,7 +132,7 @@ priv fn Reader.put(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], name: uq.yaml.
     if r.x.header {
         r.section = r.file.section(mut t, src, name)?
         r.count = 1
-        r.last = t.key(r.section)
+        r.last = t.nodes[r.section].key
         if r.section == r.root {
             // this one is not in the data, the next key gets its comments
             r.last = 0
@@ -146,7 +146,7 @@ priv fn Reader.put(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], name: uq.yaml.
     let n: u64 = r.notes.len()
     let more: uq.yaml.Extra = uq.yaml.Extra { head: r.take_notes(mut t, src, n) }
     if note.to > 0 { more.line = r.text_of(mut t, src, [note]) }
-    r.file.add_notes(mut t, r.last, if r.x.header { r.last } else { t.next(r.last) }, more)
+    r.file.add_notes(mut t, r.last, if r.x.header { r.last } else { t.nodes[r.last].next }, more)
 }
 
 /// Gives away the comments that don't belong to what comes next: those at the top of the file, and those right below something
@@ -164,7 +164,7 @@ priv fn Reader.share_notes(mut r: Reader, mut t: uq.yaml.Tree, src: [u8], first:
         return
     }
     // those below a header are for the first key
-    if r.last == 0 || r.notes[0].gap || !r.x.header && t.kind(t.next(r.last)) is .Map { return }
+    if r.last == 0 || r.notes[0].gap || !r.x.header && t.nodes[t.nodes[r.last].next].kind is .Map { return }
     for i in 1..n { if r.notes[i].gap { to = i; break } }
     if to == 0 { return }
     if r.spans { let i: u64 = r.entries.len() - 1; r.entries[i].foot = next_line(src, r.notes[to - 1].to) }

@@ -6,15 +6,15 @@ pub fn Eval.text(e: Eval, x: yaml.Text) -> [u8] from { e } { e.t.bytes(e.src.vie
 
 /// Text of a scalar, name of an alias.
 @inline
-pub fn Eval.value(e: Eval, id: u32) -> [u8] from { e } { e.text(e.t.text(id)) }
+pub fn Eval.value(e: Eval, id: u32) -> [u8] from { e } { e.text(e.t.nodes[id].text) }
 
 @inline
-pub fn Eval.kind(e: Eval, id: u32) -> yaml.Kind { e.t.kind(id) }
+pub fn Eval.kind(e: Eval, id: u32) -> yaml.Kind { e.t.nodes[id].kind }
 
 /// The tag, worked out for a plain scalar. 0 is the empty tag.
 @inline
 pub fn Eval.tag(e: Eval, id: u32) -> u16 {
-    let n: yaml.Node = e.t.bare(id)
+    let n: yaml.Node = e.t.nodes[id]
     if n.tag == yaml.TAG_AUTO && n.kind is .Scalar { yaml.resolve(e.text(n.text)) } else { n.tag }
 }
 
@@ -39,7 +39,7 @@ pub fn Eval.tag_name(e: Eval, id: u32) -> str { std.text.from_utf8_lossy(e.text(
 /// The tag, for a custom one that of its value.
 pub fn Eval.guess(e: Eval, id: u32) -> u16 fails { Unsupported } {
     let tag: u16 = e.tag(id)
-    if e.is_core(tag) || e.t.text(id).len == 0 { return tag }
+    if e.is_core(tag) || e.t.nodes[id].text.len == 0 { return tag }
     snippet_tag(e.value(id), e.opts.header)? ?? tag
 }
 
@@ -74,12 +74,12 @@ pub fn Eval.any_truthy(e: Eval, c: Ctx) -> bool {
 /// 0 when it has none. An alias has none.
 @inline
 pub fn Eval.first(e: Eval, id: u32) -> u32 {
-    let n: yaml.Node = e.t.bare(id)
+    let n: yaml.Node = e.t.nodes[id]
     if n.kind is .Map | .Seq { n.child } else { 0 }
 }
 
 @inline
-pub fn Eval.next(e: Eval, id: u32) -> u32 { e.t.next(id) }
+pub fn Eval.next(e: Eval, id: u32) -> u32 { e.t.nodes[id].next }
 
 /// How many nodes it holds, in a map keys and values.
 pub fn Eval.count(e: Eval, id: u32) -> u32 {
@@ -110,26 +110,21 @@ pub fn Eval.tail(e: Eval, id: u32) -> Tail {
 /// Adds a node that nobody else holds, as it is.
 @inline
 pub fn Eval.link(mut e: Eval, mut w: Tail, id: u32) {
-    e.t.set_next(id, 0)
-    if w.last == 0 { e.t.set_child(w.parent, id) } else { e.t.set_next(w.last, id) }
+    e.t.nodes[id].next = 0
+    if w.last == 0 { e.t.nodes[w.parent].child = id } else { e.t.nodes[w.last].next = id }
     w.last = id
     w.count += 1
 }
 
 /// `link` as the next item of a sequence
 pub fn Eval.link_item(mut e: Eval, mut w: Tail, id: u32) {
-    e.t.set_link(id, w.parent, NEW_INDEX | w.count)
+    e.t.nodes[id].parent = w.parent
+    e.t.nodes[id].key = NEW_INDEX | w.count
     e.link(mut w, id)
 }
 
 /// Puts a copy of `id` at the end of a list.
 pub fn Eval.add_item(mut e: Eval, mut w: Tail, id: u32) {
-    if e.first(id) == 0 && e.t.is_loose(id) {
-        // its links would be looked for, and get lost here
-        let c: u32 = e.dup(id, yaml.Node { pos: e.t.pos(id), ..e.t.bare(id) })
-        e.link_item(mut w, c)
-        return
-    }
     let c: u32 = e.copy_deep(id)
     e.link_item(mut w, c)
 }
@@ -143,11 +138,12 @@ pub fn Eval.add_pair(mut e: Eval, mut w: Tail, key: u32, value: u32) -> u32 {
 }
 
 pub fn Eval.link_pair(mut e: Eval, mut w: Tail, key: u32, value: u32) {
-    e.t.link()
-    let own: u32 = e.t.key(key)
+    let own: u32 = e.t.nodes[key].key
     if own != 0 && own != yaml.IS_KEY { e.keyed_keys = true }
-    e.t.set_link(key, w.parent, yaml.IS_KEY)
-    e.t.set_link(value, w.parent, key)
+    e.t.nodes[key].parent = w.parent
+    e.t.nodes[key].key = yaml.IS_KEY
+    e.t.nodes[value].parent = w.parent
+    e.t.nodes[value].key = key
     e.link(mut w, key)
     e.link(mut w, value)
 }
@@ -178,23 +174,22 @@ pub fn Eval.twin(mut e: Eval, id: u32) -> u32 {
 
 /// A copy of `id` without its children.
 pub fn Eval.copy_bare(mut e: Eval, id: u32) -> u32 {
-    let c: u32 = e.dup(id, e.t.node(id))
+    let c: u32 = e.dup(id)
     e.copy_key(c)
     c
 }
 
 /// A later change to the key of one is not seen by the other.
 pub fn Eval.copy_key(mut e: Eval, id: u32) {
-    let key: u32 = e.t.key(id)
+    let key: u32 = e.t.nodes[id].key
     if key == 0 || key >= yaml.IS_KEY { return }
     let k: u32 = e.copy_deep(key)
-    e.t.set_key(id, k)
+    e.t.nodes[id].key = k
 }
 
 /// Still has the key of the old one, for callers that set a new one.
 pub fn Eval.copy_deep(mut e: Eval, id: u32) -> u32 {
-    if e.first(id) != 0 { e.t.link() }
-    let c: u32 = e.dup(id, e.t.node(id))
+    let c: u32 = e.dup(id)
     if e.first(id) != 0 {
         let w: Tail = Tail { parent: c }
         e.add_all(mut w, id)
@@ -203,8 +198,8 @@ pub fn Eval.copy_deep(mut e: Eval, id: u32) -> u32 {
 }
 
 @inline
-priv fn Eval.dup(mut e: Eval, id: u32, old: yaml.Node) -> u32 {
-    let n: yaml.Node = old
+priv fn Eval.dup(mut e: Eval, id: u32) -> u32 {
+    let n: yaml.Node = e.t.nodes[id]
     n.next = 0
     if !(n.kind is .Alias) { n.child = 0 }
     if n.extra != 0 {
@@ -217,7 +212,7 @@ priv fn Eval.dup(mut e: Eval, id: u32, old: yaml.Node) -> u32 {
 
 /// A new node at the place of `owner`.
 pub fn Eval.replacement(mut e: Eval, owner: u32, kind: yaml.Kind, tag: u16, text: yaml.Text) -> u32 {
-    let o: yaml.Node = e.t.node(owner)
+    let o: yaml.Node = e.t.nodes[owner]
     let key: u32 = if o.key == yaml.IS_KEY { owner } else { o.key }
     e.t.add(yaml.Node { kind: kind, tag: tag, text: text, parent: o.parent, key: key })
 }
@@ -225,9 +220,9 @@ pub fn Eval.replacement(mut e: Eval, owner: u32, kind: yaml.Kind, tag: u16, text
 /// A copy of `id` at the place of `owner`.
 pub fn Eval.copy_to(mut e: Eval, owner: u32, id: u32) -> u32 {
     let c: u32 = e.copy_deep(id)
-    let o: yaml.Node = e.t.node(owner)
-    let key: u32 = if e.t.key(c) == yaml.IS_KEY { yaml.IS_KEY } else if o.key == yaml.IS_KEY { owner } else { o.key }
-    e.t.set_link(c, o.parent, key)
+    let o: yaml.Node = e.t.nodes[owner]
+    e.t.nodes[c].parent = o.parent
+    if e.t.nodes[c].key != yaml.IS_KEY { e.t.nodes[c].key = if o.key == yaml.IS_KEY { owner } else { o.key } }
     c
 }
 
@@ -244,7 +239,7 @@ pub fn Eval.str_at(mut e: Eval, owner: u32, b: [u8]) -> u32 {
 /// Like `str_at` for text that was made from the text of `owner`. Code in HCL stays code.
 pub fn Eval.changed_text(mut e: Eval, owner: u32, b: [u8]) -> u32 {
     let new: u32 = e.str_at(owner, b)
-    if e.opts.input == Format.Hcl { e.t.set_style(new, e.t.style(owner)) }
+    if e.opts.input == Format.Hcl { e.t.nodes[new].style = e.t.nodes[owner].style }
     new
 }
 
@@ -261,7 +256,7 @@ pub fn Eval.int_text(mut e: Eval, n: i64) -> yaml.Text {
 
 /// Takes the comments of `from`, as `CreateReplacementWithComments` does.
 pub fn Eval.take_comments(mut e: Eval, id: u32, from: u32) {
-    if e.t.extra_id(from) == 0 { return }
+    if e.t.nodes[from].extra == 0 { return }
     let x: yaml.Extra = e.t.extra(from)
     let lead: yaml.Text = e.origin(from).lead
     e.t.set_extra(id, yaml.Extra { head: x.head, line: x.line, foot: x.foot, margin: x.margin })
@@ -295,7 +290,9 @@ pub fn Eval.set_lead(mut e: Eval, id: u32, lead: yaml.Text) {
 
 /// The origin of the document it is in.
 pub fn Eval.home(e: Eval, id: u32) -> yaml.Origin {
-    e.origin(e.t.top(id))
+    let up: u32 = id
+    while e.t.nodes[up].parent != 0 { up = e.t.nodes[up].parent }
+    e.origin(up)
 }
 
 /// One part of a path.
@@ -309,11 +306,11 @@ pub struct Step {
 
 /// The last part of the path to a node.
 pub fn Eval.step(e: Eval, id: u32) -> Option<Step> {
-    let n: yaml.Node = e.t.node(id)
+    let n: yaml.Node = e.t.nodes[id]
     if n.key == yaml.IS_KEY { return .Some(Step { text: n.text }) }
     if n.key == 0 { return .None }
     if n.key & yaml.AT_INDEX != 0 { return .Some(Step { is_int: true, num: index_of(n.key).to_i64() }) }
-    let text: yaml.Text = e.t.text(n.key)
+    let text: yaml.Text = e.t.nodes[n.key].text
     if e.tag(n.key) == yaml.TAG_STR { return .Some(Step { text: text }) }
     if parse_int(e.text(text)) is .Some(v) { .Some(Step { text: text, is_int: true, num: v }) }
     else { .Some(Step { text: text }) }
@@ -325,7 +322,7 @@ pub fn Eval.path(e: Eval, id: u32) -> Vec<Step> {
     let up: u32 = id
     while up != 0 && e.step(up) is .Some(s) {
         out.push(s)
-        up = e.t.parent(up)
+        up = e.t.nodes[up].parent
     }
     out.reverse()
     out
@@ -339,10 +336,10 @@ pub fn parse_int(b: [u8]) -> Option<i64> { if go_parse_int(b) is .Some(n) { .Som
 /// Lets another list have `id` too. A node is in one list only, so this makes a copy.
 /// Neither can change after that, the other one would have to change with it.
 pub fn Eval.share(mut e: Eval, id: u32) -> u32 {
-    let from: u64 = e.t.len()
+    let from: u64 = e.t.nodes.len()
     let copy: u32 = e.twin(id)
     if e.shared.len() < from { e.shared.append_move(std.Vec.filled(from - e.shared.len(), false)) }
-    e.shared.append_move(std.Vec.filled(e.t.len() - from, true))
+    e.shared.append_move(std.Vec.filled(e.t.nodes.len() - from, true))
     e.mark_shared(id)
     copy
 }
@@ -362,7 +359,7 @@ pub fn Eval.freeze(mut e: Eval, id: u32) {
 
 /// Sets the style, `INLINE`, `PLAIN` and `CODE` stay what they were.
 pub fn Eval.set_look(mut e: Eval, id: u32, style: u8) {
-    let n: yaml.Node = e.t.bare(id)
+    let n: yaml.Node = e.t.nodes[id]
     let look: u8 = style & yaml.LOOK
     let rest: u8 = n.style & yaml.BLOCK
     if n.kind is .Scalar && (n.style | style) & yaml.QUOTED != 0 {
@@ -372,21 +369,21 @@ pub fn Eval.set_look(mut e: Eval, id: u32, style: u8) {
     }
     // `tags = {}` does not become a block when it gets its first key
     if look == 0 && e.opts.input == Format.Hcl && !(n.kind is .Scalar) { look = n.style & yaml.FLOW }
-    e.t.set_style(id, rest | look)
+    e.t.nodes[id].style = rest | look
 }
 
 /// Makes a map from HCL, or a list of them, an argument with "flow" and a block without a style.
 pub fn Eval.set_hcl_look(mut e: Eval, id: u32, style: u8) {
     if e.kind(id) is .Seq {
-        if style == 0 && e.t.style(id) == yaml.CODE { return }
+        if style == 0 && e.t.nodes[id].style == yaml.CODE { return }
         let k: u32 = e.first(id)
         while k != 0 { if !(e.kind(k) is .Map) { return e.set_look(id, style) }; k = e.next(k) }
-        e.t.set_style(id, if style == 0 && e.first(id) != 0 { yaml.CODE } else { style })
+        e.t.nodes[id].style = if style == 0 && e.first(id) != 0 { yaml.CODE } else { style }
         k = e.first(id)
-        while k != 0 { e.t.set_style(k, if style == 0 { yaml.BLOCK } else { style }); k = e.next(k) }
+        while k != 0 { e.t.nodes[k].style = if style == 0 { yaml.BLOCK } else { style }; k = e.next(k) }
         return
     }
-    e.t.set_style(id, if style == 0 { yaml.BLOCK } else { style })
+    e.t.nodes[id].style = if style == 0 { yaml.BLOCK } else { style }
 }
 
 /// To call before a node changes.
@@ -399,25 +396,25 @@ pub fn Eval.touch(e: Eval, id: u32) fails { Unsupported } {
 pub fn Eval.update(mut e: Eval, id: u32, from: u32, flags: u32) fails { Unsupported } {
     if id == from { return }
     e.touch(id)?
-    let other: yaml.Node = e.t.bare(from)
+    let other: yaml.Node = e.t.nodes[from]
     let same_hcl: bool = e.opts.input == Format.Hcl && !(e.kind(id) is .Scalar) && e.kind(id) == other.kind
-    if !same_hcl && ((!(e.kind(id) is .Scalar) && e.first(id) == 0) || e.guess(id)? != e.guess(from)?) { e.t.set_style(id, other.style) }
-    if e.t.kind(id) != other.kind { e.t.drop_inner(id) }
+    if !same_hcl && ((!(e.kind(id) is .Scalar) && e.first(id) == 0) || e.guess(id)? != e.guess(from)?) { e.t.nodes[id].style = other.style }
+    if e.t.nodes[id].kind != other.kind { e.t.drop_inner(id) }
     // `from` may have `id` inside of it, then this half done node gets copied too
-    e.t.set_tag(id, e.tag(id))
-    e.t.set_child(id, 0)
-    e.t.set_kind(id, other.kind)
+    e.t.nodes[id].tag = e.tag(id)
+    e.t.nodes[id].child = 0
+    e.t.nodes[id].kind = other.kind
     let w: Tail = Tail { parent: id }
     if !(other.kind is .Alias) { e.add_all(mut w, from) }
-    e.t.set_text(id, other.text)
+    e.t.nodes[id].text = other.text
     e.update_attributes(id, from, flags)?
 }
 
 /// `id` gets tag, style, comments and anchor of `from`, but no content and value.
 pub fn Eval.update_attributes(mut e: Eval, id: u32, from: u32, flags: u32) fails { Unsupported } {
     e.touch(id)?
-    let other: yaml.Node = e.t.bare(from)
-    let n: yaml.Node = e.t.bare(id)
+    let other: yaml.Node = e.t.nodes[from]
+    let n: yaml.Node = e.t.nodes[id]
     n.tag = e.tag(id)
     // blocks stay blocks
     let keep: bool = n.kind == other.kind && !(n.kind is .Scalar) && other.style & yaml.CODE == 0 && n.style & yaml.CODE != 0
@@ -432,7 +429,7 @@ pub fn Eval.update_attributes(mut e: Eval, id: u32, from: u32, flags: u32) fails
     let rest: u8 = if keep { n.style } else { other.style }
     n.style = if e.opts.input == Format.Hcl && n.kind is .Scalar { hcl_look(n.style, other.style) }
         else { (if n.style & yaml.LOOK == 0 { other.style } else { n.style }) & yaml.LOOK | rest & yaml.BLOCK }
-    e.t.set_bare(id, n)
+    e.t.nodes[id] = n
     if other.extra == 0 && (n.extra == 0 || flags & KEEP_ANCHOR != 0) { return }
     let theirs: yaml.Extra = e.t.extra(from)
     let x: yaml.Extra = e.t.extra(id)
@@ -455,8 +452,8 @@ priv fn hcl_look(old: u8, new: u8) -> u8 {
 
 /// Are both equal, with all below them?
 pub fn Eval.same(e: Eval, a: u32, b: u32) -> bool fails { Unsupported } {
-    let x: yaml.Node = e.t.node(a)
-    let y: yaml.Node = e.t.node(b)
+    let x: yaml.Node = e.t.nodes[a]
+    let y: yaml.Node = e.t.nodes[b]
     if x.kind != y.kind { return false }
     if x.kind is .Scalar {
         if e.guess(a)? != e.guess(b)? { return false }

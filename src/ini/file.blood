@@ -29,7 +29,7 @@ priv fn new_file(mut t: uq.yaml.Tree) -> File {
 pub fn File.section(mut f: File, mut t: uq.yaml.Tree, src: [u8], name: uq.yaml.Text) -> u32 fails { uq.Bad } {
     if name.len == 0 { fail uq.Bad { msg: "a section of an INI file has no name" } }
     let found: uq.yaml.Found = f.keys.find(t, src, f.sections, name)
-    if found.key != 0 { return t.next(found.key) }
+    if found.key != 0 { return t.nodes[found.key].next }
     let map: u32 = t.add(uq.yaml.Node { kind: .Map, tag: uq.yaml.TAG_MAP })
     f.keys.add(mut t, src, f.sections, found.last, name, map)
     map
@@ -41,18 +41,18 @@ pub fn File.set(mut f: File, mut t: uq.yaml.Tree, src: [u8], section: u32, name:
     if name.len == 0 { fail uq.Bad { msg: "a key of an INI file has no name" } }
     let found: uq.yaml.Found = f.keys.find(t, src, section, name)
     if found.key != 0 {
-        put_text(mut t, src, t.next(found.key), text)
+        put_text(mut t, src, t.nodes[found.key].next, text)
         return found.key
     }
     let value: u32 = t.add(uq.yaml.Node {})
     put_text(mut t, src, value, text)
     f.keys.add(mut t, src, section, found.last, name, value)
-    t.key(value)
+    t.nodes[value].key
 }
 
 priv fn put_text(mut t: uq.yaml.Tree, src: [u8], id: u32, text: uq.yaml.Text) {
-    t.set_text(id, text)
-    t.set_tag(id, if t.bytes(src, text).eq("<<") { uq.yaml.TAG_MERGE } else { uq.yaml.TAG_STR })
+    t.nodes[id].text = text
+    t.nodes[id].tag = if t.bytes(src, text).eq("<<") { uq.yaml.TAG_MERGE } else { uq.yaml.TAG_STR }
 }
 
 // Comments.
@@ -129,23 +129,23 @@ pub fn File.join_all(mut f: File, mut t: uq.yaml.Tree, src: [u8]) {
 /// Makes one map of all: the default section with the others behind its keys.
 pub fn File.join(f: File, mut t: uq.yaml.Tree, root: u32) {
     t.set_extra(root, uq.yaml.Extra { head: f.head, foot: f.foot })
-    let next: u32 = t.next(root)
-    let last: u32 = t.child(root)
-    if last != 0 { while t.next(last) != 0 { last = t.next(last) } }
-    if last == 0 { t.set_child(root, next) } else { t.set_next(last, next) }
-    t.set_node(root, uq.yaml.Node { next: 0, parent: 0, key: 0, ..t.node(root) })
+    let next: u32 = t.nodes[root].next
+    let last: u32 = t.nodes[root].child
+    if last != 0 { while t.nodes[last].next != 0 { last = t.nodes[last].next } }
+    if last == 0 { t.nodes[root].child = next } else { t.nodes[last].next = next }
+    t.nodes[root] = uq.yaml.Node { next: 0, parent: 0, key: 0, ..t.nodes[root] }
     while next != 0 {
-        t.set_parent(next, root)
-        let map: u32 = t.next(next)
-        t.set_parent(map, root)
+        t.nodes[next].parent = root
+        let map: u32 = t.nodes[next].next
+        t.nodes[map].parent = root
         let x: uq.yaml.Extra = t.extra(next)
-        if t.child(map) == 0 && x.line.len > 0 {
+        if t.nodes[map].child == 0 && x.line.len > 0 {
             // `{}` can't be in the line below in yaml
             t.set_extra(map, uq.yaml.Extra { line: x.line })
             x.line = uq.yaml.Text {}
             t.set_extra(next, x)
         }
-        next = t.next(map)
+        next = t.nodes[map].next
     }
 }
 
@@ -155,34 +155,34 @@ pub fn File.expand(mut f: File, mut t: uq.yaml.Tree, src: [u8]) fails { uq.Unsup
     // they all get what was there before
     let ids: Vec<u32> = []
     let texts: Vec<uq.yaml.Text> = []
-    let section: u32 = t.child(f.sections)
+    let section: u32 = t.nodes[f.sections].child
     while section != 0 {
-        let map: u32 = t.next(section)
-        let k: u32 = t.child(map)
+        let map: u32 = t.nodes[section].next
+        let k: u32 = t.nodes[map].child
         while k != 0 {
-            let id: u32 = t.next(k)
-            if find_name(t.bytes(src, t.text(id))) is .Some(_) {
+            let id: u32 = t.nodes[k].next
+            if find_name(t.bytes(src, t.nodes[id].text)) is .Some(_) {
                 ids.push(id)
                 texts.push(f.expanded(mut t, src, section, id)?)
             }
-            k = t.next(id)
+            k = t.nodes[id].next
         }
-        section = t.next(map)
+        section = t.nodes[map].next
     }
     for i in 0..ids.len() { put_text(mut t, src, ids[i], texts[i]) }
 }
 
 priv fn File.expanded(mut f: File, mut t: uq.yaml.Tree, src: [u8], section: u32, id: u32) -> uq.yaml.Text
     fails { uq.Unsupported } {
-    let b: Vec<u8> = t.bytes(src, t.text(id)).to_vec()
+    let b: Vec<u8> = t.bytes(src, t.nodes[id].text).to_vec()
     for _ in 0..MAX_NAMES {
         let .Some(at) = find_name(b) else { break }
         let end: u64 = std.bytes.find_byte(b, at, b.len(), ')')
         let name: uq.yaml.Text = t.keep(b.view_range(at + 2, end))
         let other: u32 = f.lookup(t, src, section, name)
-        if other == 0 || other == id { other = f.lookup(t, src, t.child(f.sections), name) }
+        if other == 0 || other == id { other = f.lookup(t, src, t.nodes[f.sections].child, name) }
         if other == 0 { break }
-        b = replaced(b, b.view_range(at, end + 2), t.bytes(src, t.text(other)))
+        b = replaced(b, b.view_range(at, end + 2), t.bytes(src, t.nodes[other].text))
         if b.len() > MAX_VALUE { fail uq.Unsupported { what: "INI values this long" } }
     }
     t.keep(b)
@@ -190,17 +190,17 @@ priv fn File.expanded(mut f: File, mut t: uq.yaml.Tree, src: [u8], section: u32,
 
 /// The value of a key in a section, or in `a` when the section is `a.b`. 0 for none.
 priv fn File.lookup(mut f: File, t: uq.yaml.Tree, src: [u8], section: u32, key: uq.yaml.Text) -> u32 {
-    let name: uq.yaml.Text = t.text(section)
-    let map: u32 = t.next(section)
+    let name: uq.yaml.Text = t.nodes[section].text
+    let map: u32 = t.nodes[section].next
     loop {
         let found: u32 = if map == 0 { 0 } else { f.keys.find(t, src, map, key).key }
-        if found != 0 { return t.next(found) }
+        if found != 0 { return t.nodes[found].next }
         let b: [u8] = t.bytes(src, name)
         let dot: u64 = find_last(b, 0, b.len, ".")
         if dot == b.len { return 0 }
         name.len = dot.to_u32()
-        let up: u32 = if dot == 0 { t.child(f.sections) } else { f.keys.find(t, src, f.sections, name).key }
-        map = if up == 0 { 0 } else { t.next(up) }
+        let up: u32 = if dot == 0 { t.nodes[f.sections].child } else { f.keys.find(t, src, f.sections, name).key }
+        map = if up == 0 { 0 } else { t.nodes[up].next }
     }
 }
 

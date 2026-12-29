@@ -58,8 +58,6 @@ pub struct Eval {
     priv half: bool = false
     /// of `explode`
     priv depth: u32 = 0
-    /// how many links were looked for, see `FEW_LINKS`
-    priv sought: u32 = 0
     /// how many `Ctx.vars_copy` there are
     priv copies: u32 = 0
     /// what the expression does last
@@ -78,8 +76,6 @@ pub struct Eval {
     priv letters: Vec<ReRange> = []
     /// where lines start, filled when someone asks
     priv lines: Vec<u32> = []
-    /// the document has no aliases and no `<<` when it was read, false when nobody knows
-    pub tame: bool = false
     /// for `from_yaml` and the like
     pub scope: Scope = Scope {}
     pub decoded: Vec<Decoded> = []
@@ -109,7 +105,6 @@ pub fn Eval.parse(mut e: Eval, src: [u8]) -> u32 fails { Bad, Unsupported } {
 pub fn Eval.clear(mut e: Eval, keep: bool) {
     if !keep { e.t.cut(e.keep); e.loose_alias = false }
     e.pool.clear()
-    e.sought = 0
     e.vars.truncate(1)
     e.slots.clear()
     e.shared.clear()
@@ -117,7 +112,6 @@ pub fn Eval.clear(mut e: Eval, keep: bool) {
     e.hollow = false
     e.half = false
     e.depth = 0
-    e.tame = false
     e.scope = Scope {}
     e.decoded.clear()
 }
@@ -174,44 +168,7 @@ pub fn run(mut e: Eval, c: Ctx, id: u32) -> Ctx needs { World } fails { Bad, Uns
     r
 }
 
-/// Operators that don't look at `parent` and `key`, or call `Tree.link` before that.
-priv fn is_plain_op(op: Op) -> bool {
-    match op {
-        .Dot | .Empty | .Block | .Sugar | .Pipe | .ShortPipe | .Union | .Path | .Index | .Select | .Value | .Assign | .Tidy => true
-        _ => false
-    }
-}
-
-/// Operators that look at them once for each input.
-priv fn is_light_op(op: Op) -> bool {
-    match op {
-        .Equals | .NotEquals | .Collect | .Length => true
-        _ => false
-    }
-}
-
-/// Is it a string with nothing to work out?
-pub fn Eval.is_plain_text(e: Eval, x: Exp) -> bool {
-    let b: [u8] = e.text(x.text)
-    !e.opts.interpolate || std.bytes.find_byte(b, 0, b.len, '\\') == b.len
-}
-
-/// The node of an expression that is the same for all inputs, 0 for others.
-priv fn Eval.constant(mut e: Eval, id: u32) -> u32 {
-    let x: Exp = e.exps[id]
-    if x.op == Op.Value { return x.node }
-    if x.op != Op.Interpolate || !e.is_plain_text(x) { return 0 }
-    e.t.add(yaml.Node { tag: yaml.TAG_STR, text: x.text })
-}
-
-/// How many times links are looked for before all of them are made.
-priv const FEW_LINKS: u32 = 8
-
 priv fn step(mut e: Eval, c: Ctx, x: Exp, id: u32) -> Ctx needs { World } fails { Bad, Unsupported } {
-    if !is_plain_op(x.op) && !e.t.is_linked() && !(x.op == Op.Interpolate && e.is_plain_text(x)) {
-        e.sought += c.len
-        if !is_light_op(x.op) || e.sought > FEW_LINKS { e.t.link() }
-    }
     match x.op {
         .Dot => c
         .Empty | .Block => Ctx { len: 0, ..c }
@@ -229,7 +186,6 @@ priv fn step(mut e: Eval, c: Ctx, x: Exp, id: u32) -> Ctx needs { World } fails 
         .Path => op_path(mut e, c, x)?
         .Index => op_index(mut e, c, x)?
         .Descend => op_descend(mut e, c, x)?
-        .Tidy => op_tidy(mut e, c, x)?
         .Collect => op_collect(mut e, c, x)?
         .CreateMap => op_create_map(mut e, c, x)?
         .CollectObject => op_collect_object(mut e, c)?
@@ -272,7 +228,7 @@ priv fn op_value(mut e: Eval, c: Ctx, x: Exp) -> Ctx {
 }
 
 priv fn op_pipe(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad, Unsupported } {
-    if e.exps[x.lhs].op == Op.Bind { e.t.link(); return op_bind(mut e, c, x)? }
+    if e.exps[x.lhs].op == Op.Bind { return op_bind(mut e, c, x)? }
     let l: Ctx = run(mut e, c, x.lhs)?
     let seen: u64 = e.decoded.len()
     // the right side gets a copy of the variables
@@ -295,21 +251,10 @@ priv fn op_union(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad
 
 priv fn op_select(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad, Unsupported } {
     let out: Vec<u32> = []
-    let check: Exp = e.exps[x.rhs]
-    let want: u32 = if check.op == Op.Equals { e.constant(check.rhs) } else { 0 }
     for i in 0..c.len {
         let id: u32 = e.pool[c.at + i]
         let mark: u64 = e.pool.len()
         let one: Ctx = e.one(c.reading(), id)
-        if want != 0 {
-            // the same as below without a node for each side and the result
-            let l: Ctx = run(mut e, one, check.lhs)?
-            let fits: bool = l.len == 0 && is_equal(e, 0, want)
-            for k in 0..l.len { if is_equal(e, e.pool[l.at + k], want) { fits = true } }
-            if fits { out.push(id) }
-            e.pool.truncate(mark)
-            continue
-        }
         let r: Ctx = run(mut e, one, x.rhs)?
         if e.any_truthy(r) { out.push(id) }
         e.pool.truncate(mark)
@@ -413,17 +358,4 @@ priv fn reduce_all(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { B
         acc = run(mut e, acc, block.rhs)?
     }
     acc
-}
-
-/// Can a parsed expression ask where in the input a node is? `eval` and `\(..)` are only parsed later.
-pub fn Eval.needs_places(e: Eval) -> bool {
-    for x in e.exps {
-        let needs: bool = match x.op {
-            .Line | .Column | .Eval | .Interpolate => true
-            .Encode => x.format == Format.Hcl || x.format == Format.Ini || x.format == Format.Nested || x.format == Format.Toml
-            _ => false
-        }
-        if needs { return true }
-    }
-    false
 }

@@ -11,7 +11,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/speed-dark.svg">
-    <img src="docs/speed-light.svg" alt="Time for 11 MB of YAML. read a value: uq 24 ms, jaq 145 ms, yq 345 ms, gojq 379 ms, dasel 421 ms; change a value: uq 54 ms, jaq 208 ms, yq 749 ms, dasel 945 ms, gojq 1.0 s; to JSON: uq 31 ms, jaq 206 ms, gojq 415 ms, dasel 596 ms, yq 793 ms" width="720">
+    <img src="docs/speed-light.svg" alt="Time for 11 MB of YAML. read a value: uq 47 ms, jaq 146 ms, yq 348 ms, gojq 380 ms, dasel 415 ms; change a value: uq 81 ms, jaq 212 ms, yq 784 ms, dasel 993 ms, gojq 1.0 s; to JSON: uq 63 ms, jaq 208 ms, gojq 417 ms, dasel 598 ms, yq 795 ms" width="720">
   </picture>
 </p>
 <p align="center"><i>11 MB of YAML on an M1 Pro</i></p>
@@ -109,7 +109,7 @@ Exact edits change only the lines they have to. In the other formats `-i` writes
 
 | | memory | size | keeps<br>comments | edits<br>in&nbsp;place | formats besides YAML and JSON |
 |---|---:|---:|:-:|:-:|---|
-| **uq** | **28&nbsp;MB** | **3.1&nbsp;MB** | ✓ | ✓ | TOML, XML, CSV, TSV, INI, Lua, properties, HCL, NestedText |
+| **uq** | **52&nbsp;MB** | **2.9&nbsp;MB** | ✓ | ✓ | TOML, XML, CSV, TSV, INI, Lua, properties, HCL, NestedText |
 | [jaq](https://github.com/01mf02/jaq)&nbsp;3.2.0 | 148&nbsp;MB | 3.9&nbsp;MB | | ✓ | TOML, XML, CSV, TSV, CBOR |
 | [gojq](https://github.com/itchyny/gojq)&nbsp;0.12.21 | 897&nbsp;MB | 5.8&nbsp;MB | | | none |
 | [dasel](https://github.com/TomWright/dasel)&nbsp;3.12.1 | 1.1&nbsp;GB | 12&nbsp;MB | | | TOML, XML, CSV, INI, HCL |
@@ -146,7 +146,7 @@ uq stops with exit code 3 when it can't do something. Found a bug? Please [open 
 
 ## Build
 
-With Blood 0.0.26:
+With Blood 0.0.25:
 
 ```
 blood build uq.main -o uq

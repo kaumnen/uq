@@ -7,8 +7,6 @@ priv enum State {
     SeqFirst, SeqEntry, IndentlessEntry, MapFirst, MapKey, MapValue,
     FlowSeqFirst, FlowSeqEntry, PairKey, PairValue, PairEnd,
     FlowMapFirst, FlowMapKey, FlowMapValue,
-    /// behind a colon, only `Parser.fast` stops there
-    ValueNode,
 }
 
 /// A collection that is not finished.
@@ -23,10 +21,6 @@ priv struct Frame {
     /// the last two keys
     priv key: u32 = 0
     priv old_key: u32 = 0
-    /// where its entries start, for block collections
-    priv col: u32 = 0
-    /// a sequence that is not deeper than its key
-    priv plain: bool = false
 }
 
 /// Tag and anchor in front of a node.
@@ -64,17 +58,10 @@ pub fn Parser.whole(from: u64) -> Parser {
 /// Adds the next document to the tree and returns its root, `.None` at the end of the input.
 /// Anchors stay known in later documents, but an alias to one from before has no `child`.
 pub fn Parser.next(mut p: Parser, src: [u8], mut t: Tree) -> Option<u32> fails { uq.Bad, uq.Unsupported } {
-    let root: Option<u32> = p.next_bare(src, mut t)?
-    t.link()
-    root
-}
-
-/// `next` without `Tree.link`.
-pub fn Parser.next_bare(mut p: Parser, src: [u8], mut t: Tree) -> Option<u32> fails { uq.Bad, uq.Unsupported } {
     if !p.begun { p.begin(src)? }
     p.tidy(src)
     p.root = 0
-    if p.spans { p.ends.clear(); p.ends_from = t.len().to_u32() }
+    if p.spans { p.ends.clear(); p.ends_from = t.nodes.len().to_u32() }
     let head: Text = Text {}
     loop {
         match p.state {
@@ -96,11 +83,10 @@ pub fn Parser.next_bare(mut p: Parser, src: [u8], mut t: Tree) -> Option<u32> fa
             .End => return .None
             .BlockNode => p.node(src, mut t, true, false)?
             .SeqFirst => { p.peek(src)?; p.drop_token(); p.seq_entry(src, mut t)? }
-            .SeqEntry => { p.peek(src)?; if !p.fast(src, mut t) { p.seq_entry(src, mut t)? } }
-            .IndentlessEntry => { p.peek(src)?; if !p.fast(src, mut t) { p.indentless_entry(src, mut t)? } }
+            .SeqEntry => p.seq_entry(src, mut t)?
+            .IndentlessEntry => p.indentless_entry(src, mut t)?
             .MapFirst => { p.peek(src)?; p.drop_token(); p.map_key(src, mut t)? }
-            .MapKey => { p.peek(src)?; if !p.fast(src, mut t) { p.map_key(src, mut t)? } }
-            .ValueNode => { let end: u32 = p.value_end; p.map_part(src, mut t, end, .MapKey)? }
+            .MapKey => p.map_key(src, mut t)?
             .MapValue => p.map_value(src, mut t)?
             .FlowSeqFirst => { p.peek(src)?; p.drop_token(); p.flow_seq_entry(src, mut t, true)? }
             .FlowSeqEntry => p.flow_seq_entry(src, mut t, false)?
@@ -114,7 +100,7 @@ pub fn Parser.next_bare(mut p: Parser, src: [u8], mut t: Tree) -> Option<u32> fa
     }
 }
 
-pub fn Parser.pop_state(mut p: Parser) {
+priv fn Parser.pop_state(mut p: Parser) {
     let i: u64 = p.states.len() - 1
     p.state = p.states[i]
     p.states.truncate(i)
@@ -152,7 +138,7 @@ priv fn keep_text(mut to: std.bytes.Bytes, old: std.bytes.Bytes, x: Text) -> Tex
 
 // Nodes.
 
-pub fn Parser.set_end(mut p: Parser, id: u32, end: u32) {
+priv fn Parser.set_end(mut p: Parser, id: u32, end: u32) {
     let i: u64 = (id - p.ends_from).to_u64()
     if p.ends.len() <= i { p.ends.reserve(i + 1 - p.ends.len()); while p.ends.len() <= i { p.ends.push(0) } }
     p.ends[i] = end
@@ -185,7 +171,7 @@ priv fn Parser.own(p: Parser, mut t: Tree, x: Text) -> Text {
 
 /// Adds a node with the comments that wait, or only with `head`, and hooks it up to the open collection.
 pub fn Parser.add(mut p: Parser, src: [u8], mut t: Tree, n: Node, anchor: Text, all: bool) -> u32 {
-    let id: u32 = t.add_bare(n)
+    let id: u32 = t.add(n)
     if (anchor.len | p.head_note.len | p.line_note.len | p.foot_note.len | p.stem_note.len) == 0 { p.hook(mut t, id); return id }
     let x: Extra = Extra { anchor: anchor }
     if all {
@@ -209,7 +195,7 @@ pub fn Parser.add(mut p: Parser, src: [u8], mut t: Tree, n: Node, anchor: Text, 
 
 /// An empty scalar, it leaves the comments to others.
 priv fn Parser.empty(mut p: Parser, mut t: Tree, pos: u32) {
-    let id: u32 = t.add_bare(Node { pos: pos })
+    let id: u32 = t.add(Node { pos: pos })
     if p.spans { p.set_end(id, pos) }
     p.hook(mut t, id)
     p.done(mut t, id)
@@ -225,9 +211,13 @@ priv fn Parser.hook(mut p: Parser, mut t: Tree, id: u32) {
     let i: u64 = p.frames.len()
     if i == 0 { p.root = id; return }
     let f: Frame = p.frames[i - 1]
-    if f.last == 0 { t.set_child(f.node, id) } else { t.set_next(f.last, id) }
+    if f.last == 0 { t.nodes[f.node].child = id } else { t.nodes[f.last].next = id }
     f.last = id
-    if f.map && f.n % 2 == 0 {
+    t.nodes[id].parent = f.node
+    if !f.map { t.nodes[id].key = AT_INDEX | f.n.to_u32() }
+    else if f.n % 2 == 1 { t.nodes[id].key = f.key }
+    else {
+        t.nodes[id].key = IS_KEY
         f.old_key = f.key
         f.key = id
     }
@@ -235,7 +225,7 @@ priv fn Parser.hook(mut p: Parser, mut t: Tree, id: u32) {
     p.frames[i - 1] = f
 }
 
-priv fn foot_of(t: Tree, id: u32) -> Text { t.extras[t.extra_id(id)].foot }
+priv fn foot_of(t: Tree, id: u32) -> Text { t.extras[t.nodes[id].extra].foot }
 
 priv fn set_foot(mut t: Tree, id: u32, x: Text) {
     let e: Extra = t.extra(id)
@@ -248,7 +238,7 @@ priv fn set_foot(mut t: Tree, id: u32, x: Text) {
 @inline
 priv fn Parser.done(mut p: Parser, mut t: Tree, id: u32) {
     let i: u64 = p.frames.len()
-    if i == 0 || !p.frames[i - 1].map || t.extra_id(id) == 0 { return }
+    if i == 0 || !p.frames[i - 1].map || t.nodes[id].extra == 0 { return }
     let foot: Text = foot_of(t, id)
     if foot.len == 0 { return }
     let f: Frame = p.frames[i - 1]
@@ -268,12 +258,11 @@ priv fn Parser.open(mut p: Parser, src: [u8], mut t: Tree, kind: Kind, flow: boo
     let style: u8 = (if flow { FLOW } else { 0u8 }) | (if x.tagged { TAGGED } else { 0u8 })
     let tag: u16 = if x.tag != 0 { x.tag } else if kind == Kind.Seq { TAG_SEQ } else { TAG_MAP }
     let id: u32 = p.add(src, mut t, Node { kind: kind, style: style, tag: tag, pos: x.start.pos }, x.anchor, all)
-    let tok: Token = p.tokens[p.head]
-    p.frames.push(Frame { node: id, map: kind == Kind.Map, block: !flow, col: tok.start.col.to_u32(), plain: tok.kind == Tk.Entry })
+    p.frames.push(Frame { node: id, map: kind == Kind.Map, block: !flow })
 }
 
 /// Ends the open collection. Its line and foot comments are those at its end.
-pub fn Parser.close(mut p: Parser, mut t: Tree, line: Text, foot: Text) {
+priv fn Parser.close(mut p: Parser, mut t: Tree, line: Text, foot: Text) {
     let i: u64 = p.frames.len() - 1
     let f: Frame = p.frames[i]
     p.frames.truncate(i)
@@ -283,16 +272,16 @@ pub fn Parser.close(mut p: Parser, mut t: Tree, line: Text, foot: Text) {
         set_foot(mut t, f.key, foot)
         last = Text {}
     }
-    if t.extra_id(f.node) != 0 || line.len > 0 || last.len > 0 {
+    if t.nodes[f.node].extra != 0 || line.len > 0 || last.len > 0 {
         let e: Extra = t.extra(f.node)
         e.line = line
         e.foot = last
         t.set_extra(f.node, e)
     }
     // nothing looks into a map or list with this tag, unless it is the root
-    if t.tag(f.node) == TAG_NULL && i > 0 {
-        t.set_kind(f.node, .Scalar)
-        t.set_child(f.node, 0)
+    if t.nodes[f.node].tag == TAG_NULL && i > 0 {
+        t.nodes[f.node].kind = .Scalar
+        t.nodes[f.node].child = 0
         p.anchors.for_each_mut(|_, mut node| { if node > f.node { node = 0 } })
     }
     p.done(mut t, f.node)
@@ -653,7 +642,7 @@ priv fn Parser.flow_seq_entry(mut p: Parser, src: [u8], mut t: Tree, first: bool
         if k == Tk.Key || k == Tk.Value {
             // `[a: b]` has a map with one pair
             p.state = .PairKey
-            let id: u32 = t.add_bare(Node { kind: .Map, style: FLOW, tag: TAG_MAP, pos: p.here() })
+            let id: u32 = t.add(Node { kind: .Map, style: FLOW, tag: TAG_MAP, pos: p.here() })
             p.hook(mut t, id)
             p.frames.push(Frame { node: id, map: true, block: false })
             if k == Tk.Key { p.drop_token() }

@@ -12,8 +12,8 @@ test "extras are shared by nobody and only kept when needed" {
     let t: Tree = Tree.new()
     let id: u32 = t.add(Node { kind: .Map })
     t.set_extra(id, Extra {})
-    assert t.extra_id(id) == 0
+    assert t.nodes[id].extra == 0
     t.set_extra(id, Extra { anchor: Text { at: 1, len: 1 } })
-    assert t.extra_id(id) == 1
+    assert t.nodes[id].extra == 1
     assert t.extra(id).anchor.at == 1
 }

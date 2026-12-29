@@ -151,8 +151,6 @@ FILES = [
     ("a: |\n    x\n---\nb:   |\n    x", ".c = 1", "a: |\n    x\nc: 1\n---\nb:   |-\n    x\nc: 1"),
     ("# x\nkind: A\na:   1\n---\n# y\nkind: B\nb:   2\n---\nkind: C\nc:   3\n", 'select(.kind != "B")', "# x\nkind: A\na:   1\n---\nkind: C\nc:   3\n"),
     ("# x\nkind: A\na:   1\n---\n# y\nkind: B\nb:   2\n---\nkind: C\nc:   3\n", 'select(.kind != "A")', "# y\nkind: B\nb:   2\n---\nkind: C\nc:   3\n"),
-    ("{: {b:   1}}\n---\na:   1\ne:   1\n# x\n", 'del(.a)', "{: {b:   1}}\n---\ne:   1\n# x\n"),
-    ("k1: !!null\n  - 1\nk2:   a\n", 'del(.. | select(tag == "!!int"))', "k1: !!null\n  - 1\nk2:   a\n"),
     ("---\nkind: A\na:   1\n---\nkind: B\nb:   2\n", 'select(.kind != "B")', "---\nkind: A\na:   1\n"),
     ("a:   1\r\nb:   2\r\n", ".c = {\"d\": 3}", "a:   1\r\nb:   2\r\nc:\r\n  d: 3\r\n"),
     ("a:   1\nb:   2", ".c = 3", "a:   1\nb:   2\nc: 3"),

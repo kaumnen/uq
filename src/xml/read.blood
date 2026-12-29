@@ -22,18 +22,44 @@ pub struct Prefs {
 priv const MAX_DEPTH: u64 = 10000
 
 /// So many names in an element are compared one by one, more are in `Reader.wide`.
-priv const FEW: u64 = 32
+priv const FEW: u32 = 32
 
-/// All with the same name in an open element.
+/// An element, attribute, directive or processing instruction. The first one is the document.
+@derive(Copy)
+priv struct Elem {
+    /// the first text
+    priv text: uq.yaml.Text = uq.yaml.Text {}
+    priv texts: u32 = 0
+    /// the other texts, in `Reader.more`
+    priv more: u32 = 0
+    priv last_more: u32 = 0
+    /// what is in it, in `Reader.groups`
+    priv group: u32 = 0
+    priv last_group: u32 = 0
+    /// the next one with the same name
+    priv next: u32 = 0
+    /// its comments, in `Reader.notes`
+    priv notes: u32 = 0
+    /// what it becomes, 0 when nothing holds it
+    priv node: u32 = 0
+}
+
+/// All with the same name in one element.
 @derive(Copy)
 priv struct Group {
+    priv name: uq.yaml.Text = uq.yaml.Text {}
     /// of the name, to find it faster
-    priv hash: u32
-    /// the node of the name, what is next to it is the element or the list
-    priv key: u32
-    /// the list when there is more than one, and the last item
-    priv list: u32 = 0
+    priv hash: u32 = 0
+    priv foot: uq.yaml.Text = uq.yaml.Text {}
+    priv first: u32 = 0
     priv last: u32 = 0
+    priv next: u32 = 0
+}
+
+@derive(Copy)
+priv struct More {
+    priv text: uq.yaml.Text = uq.yaml.Text {}
+    priv next: u32 = 0
 }
 
 @derive(Copy)
@@ -55,28 +81,10 @@ priv struct Label {
 @derive(Copy, Eq)
 priv enum Seen { Nothing, Element, Text }
 
-/// An element that has not ended. The first one is the document.
 @derive(Copy)
 priv struct Open {
-    priv label: Label = Label {}
-    /// of the label
-    priv hash: u32 = 0
-    /// where its name is in the text that is read, 0 when that was another one
-    priv at: u32 = 0
-    /// where its names start in `Reader.groups`
-    priv groups: u32 = 0
-    priv text: uq.yaml.Text = uq.yaml.Text {}
-    /// when there are more texts they have nodes
-    priv first_text: u32 = 0
-    priv last_text: u32 = 0
-    /// its number in `Reader.wide`, 0 when it is not there
-    priv wide: u32 = 0
-    /// its comments, in `Reader.notes`
-    priv notes: u32 = 0
-    /// what is in it has comments
-    priv noted: bool = false
-    /// 2 when there are more
-    priv texts: u8 = 0
+    priv elem: u32
+    priv label: Label
     priv seen: Seen = .Nothing
 }
 
@@ -92,29 +100,21 @@ priv struct Keys {
 priv struct Reader {
     priv scan: Scanner
     priv keys: Keys
-    priv open: Vec<Open>
-    /// more end tags than start tags
-    priv over: bool = false
-    /// there was a token
-    priv started: bool = false
-    /// of all open elements, the last one has its names at the end
-    priv groups: Vec<Group> = []
+    priv elems: Vec<Elem> = [Elem {}]
+    priv groups: Vec<Group> = [Group {}]
     /// the first group with a hash in an element with many
     priv wide: Map<u64, u32>
-    priv wides: u32 = 0
-    /// keys that are more than a name, by hash
-    priv known: Vec<uq.yaml.Text> = []
+    priv more: Vec<More> = [More {}]
     priv notes: Vec<Notes> = [Notes {}]
-    /// the notes of elements that have ended, by node
-    priv ended: Map<u32, u32>
-    /// comments below all with the same name, by key
-    priv feet: Map<u32, uq.yaml.Text>
+    /// empty after more end tags than start tags
+    priv open: Vec<Open> = []
+    /// there was a token
+    priv started: bool = false
     priv spaces: Spaces
     priv visible: uq.CharSet
 }
 
 /// Reads the document that is all of `input`, there is always one. `base` is where it is in `src` or the side buffer.
-/// The nodes have no links.
 pub fn read(src: [u8], input: [u8], base: u32, p: Prefs, mut t: uq.yaml.Tree) -> u32
     fails { uq.Bad, uq.Unsupported } {
     let keys: Keys = Keys {
@@ -122,10 +122,12 @@ pub fn read(src: [u8], input: [u8], base: u32, p: Prefs, mut t: uq.yaml.Tree) ->
         directive: t.keep(p.directive), proc: t.keep(p.proc)
     }
     let r: Reader = Reader {
-        scan: Scanner.new(base, p.strict), keys, open: [Open {}], spaces: Spaces.new(), visible: uq.CharSet.unpack("")
-        wide: Map.new(), ended: Map.new(), feet: Map.new()
+        scan: Scanner.new(base, p.strict), keys, spaces: Spaces.new(), visible: uq.CharSet.unpack(""), wide: Map.new()
     }
-    t.fresh = true
+    // the same as `Tree.expect`
+    r.elems.reserve(std.num.min(input.len / 16, 1 << 24))
+    r.groups.reserve(std.num.min(input.len / 16, 1 << 24))
+    r.open.push(Open { elem: 0, label: Label {} })
     let charset: Option<uq.yaml.Text> = r.tokens(src, input, p, mut t)?
     let rest: std.bytes.Bytes = std.bytes.Bytes.new()
     let is_rest: bool = false
@@ -138,18 +140,16 @@ pub fn read(src: [u8], input: [u8], base: u32, p: Prefs, mut t: uq.yaml.Tree) ->
             is_rest = true
             r.scan.base = t.keep(rest.view_of()).at
             r.scan.at = 0
-            for i in 0..r.open.len() { r.open[i].at = 0 }
         }
         charset = r.tokens(src, if is_rest { rest.view_of() } else { input }, p, mut t)?
     }
-    r.document(src, mut t)
+    r.build(src, mut t)
 }
 
 /// Reads tokens of `b` until it ends or the charset changes, then gives its name.
 priv fn Reader.tokens(mut r: Reader, src: [u8], b: [u8], p: Prefs, mut t: uq.yaml.Tree) -> Option<uq.yaml.Text>
     fails { uq.Bad, uq.Unsupported } {
     loop {
-        if p.raw && r.started && !r.over { r.plain(src, b, mut t) }
         let token: Token = r.scan.next(b, mut t)?
         if token == Token.End {
             if !p.raw { r.spaces.end()? }
@@ -198,49 +198,10 @@ priv fn parameter(s: [u8], name: [u8]) -> (u64, u64) {
     (0, 0)
 }
 
-/// Reads tags without attributes and simple text, up to anything else.
-@overflow(wrap)
-priv fn Reader.plain(mut r: Reader, src: [u8], b: [u8], mut t: uq.yaml.Tree) {
-    let i: u64 = r.scan.at
-    // most names and the sign behind them fit in here
-    while i + 32 <= b.len {
-        if b[i] != '<' {
-            let from: u64 = blank_end(b, i)
-            if from < b.len && b[from] != '<' {
-                let to: u64 = plain_end(b, from, ']')
-                if to == b.len || b[to] != '<' || b[from] == 0x7f { break }
-                i = to
-                while b[to - 1] <= ' ' || b[to - 1] == 0x7f { to -= 1 }
-                r.put_text(r.scan.range(from, to), mut t)
-            } else { i = from }
-            continue
-        }
-        let n: u64 = r.open.len()
-        if b[i + 1] == '/' {
-            let o: Open = r.open[n - 1]
-            let len: u64 = o.label.name.len.to_u64()
-            if o.at == 0 || len > 16 || b[i + 2 + len] != '>' { break }
-            let other: simd<bool, 16> = std.simd.u8x16.load(b, i + 2) != std.simd.u8x16.load(b, o.at.to_u64())
-            if other.bitmask() & ((1u32 << len.to_u32()) - 1) != 0 { break }
-            r.close(src, mut t)
-            i += len + 3
-            continue
-        }
-        let len: u64 = simple_name(b, i + 1)
-        if len == 0 || b[i + 1 + len] != '>' || n > MAX_DEPTH { break }
-        let hash: u32 = 0
-        for c in b[i + 1..i + 1 + len] { hash = hash * 31 + c.to_u32() }
-        r.open[n - 1].seen = .Element
-        r.open.push(Open { label: Label { name: r.scan.range(i + 1, i + 1 + len) }, hash, at: i.to_u32() + 1, groups: r.groups.len().to_u32() })
-        i += len + 2
-    }
-    r.scan.at = i
-}
-
 /// The element that is open.
 @inline
 priv fn Reader.top(r: Reader) -> u64 fails { uq.Unsupported } {
-    if r.over { fail uq.Unsupported { what: "XML after more end tags than start tags" } }
+    if r.open.len() == 0 { fail uq.Unsupported { what: "XML after more end tags than start tags" } }
     r.open.len() - 1
 }
 
@@ -258,14 +219,15 @@ priv fn Reader.start(mut r: Reader, src: [u8], p: Prefs, mut t: uq.yaml.Tree) fa
     r.open[top].seen = .Element
     let name: Name = r.scan.name
     if !p.raw { r.spaces.push(src, mut t, name, r.scan.attrs) }
-    let label: Label = r.label(name, uq.yaml.Text {}, true, src, p, t)
-    let at: u32 = if label.space.len == 0 && label.name == name.text { name.text.at - r.scan.base } else { 0 }
-    r.open.push(Open { label, hash: label.hash(src, t), at, groups: r.groups.len().to_u32() })
+    let elem: u32 = r.elems.len().to_u32()
+    r.elems.push(Elem {})
+    r.open.push(Open { elem, label: r.label(name, uq.yaml.Text {}, true, src, p, t) })
     for i in 0..r.scan.attrs.len() {
         let a: Attr = r.scan.attrs[i]
         let label: Label = r.label(a.name, r.keys.attribute, false, src, p, t)
-        let id: u32 = t.add_text(a.value, uq.yaml.TAG_STR, 0)
-        r.add_child(src, top + 1, label, label.hash(src, t), id, mut t)
+        let id: u32 = r.elems.len().to_u32()
+        r.elems.push(Elem { text: a.value, texts: 1 })
+        r.add_child(src, elem, label, id, mut t)
     }
     if r.scan.closed { r.finish(src, name, p, mut t)? }
 }
@@ -274,84 +236,50 @@ priv fn Reader.start(mut r: Reader, src: [u8], p: Prefs, mut t: uq.yaml.Tree) fa
 priv fn Reader.finish(mut r: Reader, src: [u8], name: Name, p: Prefs, mut t: uq.yaml.Tree) fails { uq.Bad } {
     loop {
         let done: bool = p.raw || r.spaces.pop(src, t, name, p.strict)?
-        if r.open.len() > 1 { r.close(src, mut t) } else { r.over = true }
+        let n: u64 = r.open.len()
+        if n > 1 {
+            let o: Open = r.open[n - 1]
+            r.add_child(src, r.open[n - 2].elem, o.label, o.elem, mut t)
+        }
+        if n > 0 { r.open.truncate(n - 1) }
         if done { return }
     }
 }
 
-/// Ends the last element and puts it in the one around it.
-priv fn Reader.close(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) {
-    let top: u64 = r.open.len() - 1
-    let o: Open = r.open[top]
-    let node: u32 = r.finished(src, o, r.groups.len(), mut t)
-    r.groups.truncate(o.groups.to_u64())
-    r.open.truncate(top)
-    if o.notes != 0 {
-        r.ended.insert(node, o.notes)
-        r.open[top - 1].noted = true
+/// Puts `child` in `elem`.
+priv fn Reader.add_child(mut r: Reader, src: [u8], elem: u32, label: Label, child: u32, mut t: uq.yaml.Tree) {
+    let last: u32 = r.elems[elem].last_group
+    let hash: u32 = label.hash(src, t)
+    // most often it is one more of the last
+    let k: u32 = if last != 0 && label.is(src, t, r.groups[last].name) { last } else { r.elems[elem].group }
+    let n: u32 = 0
+    while k != 0 && n < FEW && (r.groups[k].hash != hash || !label.is(src, t, r.groups[k].name)) { k = r.groups[k].next; n += 1 }
+    let place: u64 = elem.to_u64() << 32 | hash.to_u64()
+    let known: bool = false
+    if n == FEW {
+        k = r.wide.lookup(place) ?? 0
+        known = k != 0
+        // others can have the same hash
+        while k != 0 && (r.groups[k].hash != hash || !label.is(src, t, r.groups[k].name)) { k = r.groups[k].next }
     }
-    r.add_child(src, top - 1, o.label, o.hash, node, mut t)
-}
-
-/// Puts `child` in the open element `at`.
-@inline
-priv fn Reader.add_child(mut r: Reader, src: [u8], at: u64, label: Label, hash: u32, child: u32, mut t: uq.yaml.Tree) {
-    let k: u64 = r.find(src, at, label, hash, t)
-    let n: u64 = r.groups.len()
-    if k == n {
-        let key: u32 = t.add_text(r.key(src, label, hash, mut t), uq.yaml.TAG_STR, child)
-        // behind the last value
-        if n > r.open[at].groups.to_u64() { t.set_next(t.next(r.groups[n - 1].key), key) }
-        r.groups.push(Group { hash, key })
+    if k != 0 {
+        r.elems[r.groups[k].last].next = child
+        r.groups[k].last = child
         return
     }
-    let g: Group = r.groups[k]
-    if g.list != 0 { t.set_next(g.last, child) } else {
-        // the list takes the place of the first one
-        let first: u32 = t.next(g.key)
-        g.list = t.add_holder(.Seq, uq.yaml.TAG_SEQ, first)
-        t.set_next(g.key, g.list)
-        t.set_next(g.list, t.next(first))
-        t.set_next(first, child)
-    }
-    g.last = child
-    r.groups[k] = g
-}
-
-/// The place of a name in `Reader.groups`, for a new one the end. The open element `at` is the last one that has names.
-@inline
-priv fn Reader.find(mut r: Reader, src: [u8], at: u64, label: Label, hash: u32, t: uq.yaml.Tree) -> u64 {
-    let n: u64 = r.groups.len()
-    let from: u64 = r.open[at].groups.to_u64()
-    if from == n { return n }
-    // most often it is one more of the last
-    if r.groups[n - 1].hash == hash && label.is(src, t, t.text(r.groups[n - 1].key)) { return n - 1 }
-    let to: u64 = std.num.min(from + FEW, n)
-    for k in from..to { if r.groups[k].hash == hash && label.is(src, t, t.text(r.groups[k].key)) { return k } }
-    if n - from < FEW { return n }
-    if r.open[at].wide == 0 { r.wides += 1; r.open[at].wide = r.wides }
-    let place: u64 = r.open[at].wide.to_u64() << 32 | hash.to_u64()
-    let .Some(first) = r.wide.lookup(place) else { r.wide.insert(place, n.to_u32()); return n }
-    // others can have the same hash
-    for k in first.to_u64()..n { if r.groups[k].hash == hash && label.is(src, t, t.text(r.groups[k].key)) { return k } }
-    n
-}
-
-/// The text of a label, attributes with the same name share it.
-@inline
-priv fn Reader.key(mut r: Reader, src: [u8], label: Label, hash: u32, mut t: uq.yaml.Tree) -> uq.yaml.Text {
-    if label.prefix.len == 0 && label.space.len == 0 { return label.name }
-    if r.known.len() == 0 { r.known = std.Vec.filled(64, uq.yaml.Text {}) }
-    let at: u64 = (hash & 63).to_u64()
-    if r.known[at].len == 0 || !label.is(src, t, r.known[at]) { r.known[at] = label.text(src, mut t) }
-    r.known[at]
+    let new: u32 = r.groups.len().to_u32()
+    r.groups.push(Group { name: label.text(src, mut t), hash, first: child, last: child })
+    if n == FEW && !known { r.wide.insert(place, new) }
+    if last == 0 { r.elems[elem].group = new } else { r.groups[last].next = new }
+    r.elems[elem].last_group = new
 }
 
 /// A directive or processing instruction.
 priv fn Reader.add_value(mut r: Reader, src: [u8], label: Label, mut t: uq.yaml.Tree) fails { uq.Unsupported } {
     let top: u64 = r.top()?
-    let id: u32 = t.add_text(r.scan.text, uq.yaml.TAG_STR, 0)
-    r.add_child(src, top, label, label.hash(src, t), id, mut t)
+    let id: u32 = r.elems.len().to_u32()
+    r.elems.push(Elem { text: r.scan.text, texts: 1 })
+    r.add_child(src, r.open[top].elem, label, id, mut t)
 }
 
 @inline
@@ -359,26 +287,18 @@ priv fn Reader.add_text(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) fails { u
     let text: uq.yaml.Text = r.trim(src, t, r.scan.text)
     if text.len == 0 { return }
     if !r.started { fail uq.Bad { msg: "invalid XML: text outside of an element" } }
-    let _: u64 = r.top()?
-    r.put_text(text, mut t)
-}
-
-/// Adds text to the open element.
-@inline
-priv fn Reader.put_text(mut r: Reader, text: uq.yaml.Text, mut t: uq.yaml.Tree) {
-    let top: u64 = r.open.len() - 1
-    let n: u8 = r.open[top].texts
+    let top: u64 = r.top()?
     r.open[top].seen = .Text
-    if n < 2 { r.open[top].texts = n + 1 }
-    if n == 0 { r.open[top].text = text; return }
-    if n == 1 {
-        let first: u32 = t.add_text(r.open[top].text, uq.yaml.TAG_STR, 0)
-        r.open[top].first_text = first
-        r.open[top].last_text = first
+    let elem: u32 = r.open[top].elem
+    let e: Elem = r.elems[elem]
+    if e.texts == 0 { e.text = text } else {
+        let id: u32 = r.more.len().to_u32()
+        r.more.push(More { text })
+        if e.last_more == 0 { e.more = id } else { r.more[e.last_more].next = id }
+        e.last_more = id
     }
-    let id: u32 = t.add_text(text, uq.yaml.TAG_STR, 0)
-    t.set_next(r.open[top].last_text, id)
-    r.open[top].last_text = id
+    e.texts += 1
+    r.elems[elem] = e
 }
 
 /// Without spaces and characters one can't see at both ends.
@@ -415,42 +335,35 @@ priv fn Reader.add_comment(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) fails 
     let text: uq.yaml.Text = r.scan.text
     // these can't be printed
     if !t.bytes(src, text).is_valid_utf8() { fail uq.Unsupported { what: "XML comments that are not UTF-8" } }
+    let elem: u32 = r.open[top].elem
     match r.open[top].seen {
-        .Nothing => { let n: u64 = r.notes_of(top); r.notes[n].head = join(src, mut t, r.notes[n].head, text, " ") }
-        .Text => { let n: u64 = r.notes_of(top); r.notes[n].line = join(src, mut t, r.notes[n].line, text, " ") }
-        .Element => r.add_foot(src, top, text, mut t)
+        .Nothing => { let n: u64 = r.notes_of(elem); r.notes[n].head = join(src, mut t, r.notes[n].head, text, " ") }
+        .Text => { let n: u64 = r.notes_of(elem); r.notes[n].line = join(src, mut t, r.notes[n].line, text, " ") }
+        .Element => r.add_foot(src, elem, text, mut t)
     }
 }
 
-/// Below the last thing in the open element.
-priv fn Reader.add_foot(mut r: Reader, src: [u8], top: u64, text: uq.yaml.Text, mut t: uq.yaml.Tree) {
-    let n: u64 = r.groups.len()
-    if r.open[top].groups.to_u64() == n {
-        let at: u64 = r.notes_of(top)
-        r.notes[at].foot = join(src, mut t, r.notes[at].foot, text, " ")
+/// Below the last thing in the element.
+priv fn Reader.add_foot(mut r: Reader, src: [u8], elem: u32, text: uq.yaml.Text, mut t: uq.yaml.Tree) {
+    let k: u32 = r.elems[elem].last_group
+    let to: u32 = if k == 0 { elem } else { r.groups[k].last }
+    if k != 0 && r.elems[r.groups[k].first].group != 0 {
+        // joined with the foot of the element, not with its own
+        let old: uq.yaml.Text = r.notes[r.elems[elem].notes].foot
+        r.groups[k].foot = join(src, mut t, old, text, " ")
         return
     }
-    r.open[top].noted = true
-    let g: Group = r.groups[n - 1]
-    let one: u32 = t.next(g.key)
-    if t.kind(if g.list == 0 { one } else { t.child(one) }) is .Map { r.feet.insert(g.key, text); return }
-    let node: u32 = if g.list == 0 { one } else { g.last }
-    let at: u32 = r.ended.lookup(node) ?? 0
-    if at == 0 {
-        at = r.notes.len().to_u32()
-        r.notes.push(Notes {})
-        r.ended.insert(node, at)
-    }
-    r.notes[at].foot = join(src, mut t, r.notes[at].foot, text, " ")
+    let n: u64 = r.notes_of(to)
+    r.notes[n].foot = join(src, mut t, r.notes[n].foot, text, " ")
 }
 
-/// The place for the comments of an open element.
-priv fn Reader.notes_of(mut r: Reader, at: u64) -> u64 {
-    if r.open[at].notes == 0 {
-        r.open[at].notes = r.notes.len().to_u32()
+/// The place for the comments of an element.
+priv fn Reader.notes_of(mut r: Reader, elem: u32) -> u64 {
+    if r.elems[elem].notes == 0 {
+        r.elems[elem].notes = r.notes.len().to_u32()
         r.notes.push(Notes {})
     }
-    r.open[at].notes.to_u64()
+    r.elems[elem].notes.to_u64()
 }
 
 priv fn join(src: [u8], mut t: uq.yaml.Tree, a: uq.yaml.Text, b: uq.yaml.Text, between: str) -> uq.yaml.Text {
@@ -501,14 +414,6 @@ priv fn Label.hash(l: Label, src: [u8], t: uq.yaml.Tree) -> u32 {
 priv fn Label.is(l: Label, src: [u8], t: uq.yaml.Tree, x: uq.yaml.Text) -> bool {
     let colon: u32 = if l.space.len > 0 { 1 } else { 0 }
     if x.len != l.prefix.len + l.space.len + colon + l.name.len { return false }
-    if x.len == l.name.len && x.len <= 8 && (x.at | l.name.at) & uq.yaml.SIDE == 0 {
-        let a: u64 = x.at.to_u64()
-        let b: u64 = l.name.at.to_u64()
-        if std.num.max(a, b) + 8 <= src.len {
-            let other: u64 = std.bytes.load_u64_le(src, a) ^ std.bytes.load_u64_le(src, b)
-            return x.len == 0 || other << (64 - x.len * 8) == 0
-        }
-    }
     let b: [u8] = t.bytes(src, x)
     let i: u64 = b.len - l.name.len.to_u64()
     if !b[i..b.len].eq(t.bytes(src, l.name)) { return false }
@@ -532,86 +437,55 @@ priv fn Label.text(l: Label, src: [u8], mut t: uq.yaml.Tree) -> uq.yaml.Text {
 
 // Nodes.
 
-/// The node of an element that has ended: null, a string, a list of texts or a map. Its names go up to `end`.
-@inline
-priv fn Reader.finished(mut r: Reader, src: [u8], o: Open, end: u64, mut t: uq.yaml.Tree) -> u32 {
-    if o.groups.to_u64() == end { return put_texts(o, 0, mut t) }
-    let first: u32 = r.groups[o.groups.to_u64()].key
-    if o.texts > 0 {
-        let value: u32 = put_texts(o, first, mut t)
-        first = t.add_text(r.keys.content, uq.yaml.TAG_STR, value)
-    }
-    if o.notes != 0 || o.noted { r.put_notes(src, o, end, first, mut t) }
-    t.add_holder(.Map, uq.yaml.TAG_MAP, first)
+/// Adds children to a node.
+@derive(Copy)
+priv struct Tail {
+    priv parent: u32
+    priv last: u32 = 0
+    priv count: u32 = 0
 }
 
-/// Null, a string, or a list when there is more than one text.
 @inline
-priv fn put_texts(o: Open, next: u32, mut t: uq.yaml.Tree) -> u32 {
-    if o.texts == 0 { return t.add_text(uq.yaml.Text {}, uq.yaml.TAG_NULL, next) }
-    if o.texts == 1 { return t.add_text(o.text, uq.yaml.TAG_STR, next) }
-    let list: u32 = t.add_holder(.Seq, uq.yaml.TAG_SEQ, o.first_text)
-    t.set_next(list, next)
-    list
+priv fn Tail.add(mut w: Tail, mut t: uq.yaml.Tree, n: uq.yaml.Node) -> u32 {
+    let id: u32 = t.add(n)
+    if w.last == 0 { t.nodes[w.parent].child = id } else { t.nodes[w.last].next = id }
+    w.last = id
+    w.count += 1
+    id
 }
 
-/// The root, elements that have no end are not in it.
-priv fn Reader.document(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u32 {
-    let o: Open = r.open[0]
-    let end: u64 = if r.open.len() > 1 { r.open[1].groups.to_u64() } else { r.groups.len() }
-    let root: u32 = r.finished(src, o, end, mut t)
-    if o.notes != 0 {
-        r.ended.insert(root, o.notes)
-        r.settle(src, root, mut t)
-    }
-    if t.kind(root) is .Seq {
-        // these don't know their parent and key
-        let k: u32 = t.child(root)
-        while k != 0 { t.set_link(k, 0, 0); k = t.next(k) }
+@inline
+priv fn Tail.key(mut w: Tail, mut t: uq.yaml.Tree, text: uq.yaml.Text) -> u32 {
+    w.add(mut t, uq.yaml.Node { text, tag: uq.yaml.TAG_STR, parent: w.parent, key: uq.yaml.IS_KEY })
+}
+
+/// Makes the nodes, outer elements before what is in them.
+priv fn Reader.build(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u32 {
+    let root: u32 = t.add(uq.yaml.Node {})
+    r.elems[0].node = root
+    for i in 0..r.elems.len() {
+        let e: Elem = r.elems[i]
+        if e.node == 0 { continue }
+        if e.group != 0 { r.build_map(src, e, mut t); continue }
+        let texts: Tail = r.put_texts(e, mut t)
+        if i == 0 {
+            // these don't know their parent and key
+            let k: u32 = t.nodes[root].child
+            while k != 0 { t.nodes[k].parent = 0; t.nodes[k].key = 0; k = t.nodes[k].next }
+        }
+        if e.notes == 0 { continue }
+        let x: uq.yaml.Extra = r.comments(src, e, mut t)
+        if texts.count > 0 {
+            t.set_extra(t.nodes[e.node].child, uq.yaml.Extra { head: x.line })
+            x.line = uq.yaml.Text {}
+        }
+        t.set_extra(e.node, x)
     }
     root
 }
 
-/// Puts the comments of an element with other elements on its keys, and those of the others in their place. `first` is its first key.
-priv fn Reader.put_notes(mut r: Reader, src: [u8], o: Open, end: u64, first: u32, mut t: uq.yaml.Tree) {
-    let x: uq.yaml.Extra = r.comments(src, o.notes, mut t)
-    if o.texts > 0 { t.set_extra(first, x) }
-    for i in o.groups.to_u64()..end {
-        let g: Group = r.groups[i]
-        let foot: uq.yaml.Text = r.feet.lookup(g.key) ?? uq.yaml.Text {}
-        let notes: uq.yaml.Extra = uq.yaml.Extra { foot: to_yaml_comment(src, mut t, foot) }
-        if i == o.groups.to_u64() { notes.head = x.head }
-        let k: u32 = t.next(g.key)
-        if g.list == 0 {
-            r.move_head(src, k, mut notes.head, mut t)
-            r.settle(src, k, mut t)
-        } else {
-            k = t.child(g.list)
-            while k != 0 { r.settle(src, k, mut t); k = t.next(k) }
-        }
-        t.set_extra(g.key, notes)
-    }
-}
-
-/// Puts the comments of an element on its node, when there can't be more of them.
-priv fn Reader.settle(mut r: Reader, src: [u8], node: u32, mut t: uq.yaml.Tree) {
-    let .Some(at) = r.ended.lookup(node) else { return }
-    let x: uq.yaml.Extra = r.comments(src, at, mut t)
-    if t.kind(node) is .Map {
-        // all but this one are there already, it goes with the text, whose key was made after the others
-        let key: u32 = t.child(node)
-        if t.next(t.next(key)) != 0 && key > t.next(t.next(key)) { t.set_extra(key, uq.yaml.Extra { foot: x.foot, ..t.extra(key) }) }
-        return
-    }
-    if t.kind(node) is .Seq {
-        t.set_extra(t.child(node), uq.yaml.Extra { head: x.line })
-        x.line = uq.yaml.Text {}
-    }
-    t.set_extra(node, x)
-}
-
-priv fn Reader.comments(r: Reader, src: [u8], notes: u32, mut t: uq.yaml.Tree) -> uq.yaml.Extra {
-    let n: Notes = r.notes[notes]
+priv fn Reader.comments(r: Reader, src: [u8], e: Elem, mut t: uq.yaml.Tree) -> uq.yaml.Extra {
+    let n: Notes = r.notes[e.notes]
     uq.yaml.Extra {
         head: to_yaml_comment(src, mut t, n.head)
         line: to_yaml_comment(src, mut t, n.line)
@@ -619,14 +493,72 @@ priv fn Reader.comments(r: Reader, src: [u8], notes: u32, mut t: uq.yaml.Tree) -
     }
 }
 
+/// Null, a string, or a list when there is more than one text.
+@inline
+priv fn Reader.put_texts(r: Reader, e: Elem, mut t: uq.yaml.Tree) -> Tail {
+    let w: Tail = Tail { parent: e.node }
+    if e.texts < 2 {
+        t.nodes[e.node].tag = if e.texts == 0 { uq.yaml.TAG_NULL } else { uq.yaml.TAG_STR }
+        t.nodes[e.node].text = e.text
+        return w
+    }
+    t.nodes[e.node].kind = .Seq
+    t.nodes[e.node].tag = uq.yaml.TAG_SEQ
+    let m: More = More { text: e.text, next: e.more }
+    loop {
+        let key: u32 = uq.NEW_INDEX | w.count
+        let _: u32 = w.add(mut t, uq.yaml.Node { text: m.text, tag: uq.yaml.TAG_STR, parent: e.node, key })
+        if m.next == 0 { return w }
+        m = r.more[m.next]
+    }
+}
+
+priv fn Reader.build_map(mut r: Reader, src: [u8], e: Elem, mut t: uq.yaml.Tree) {
+    t.nodes[e.node].kind = .Map
+    t.nodes[e.node].tag = uq.yaml.TAG_MAP
+    let w: Tail = Tail { parent: e.node }
+    let x: uq.yaml.Extra = if e.notes == 0 { uq.yaml.Extra {} } else { r.comments(src, e, mut t) }
+    if e.texts > 0 {
+        let key: u32 = w.key(mut t, r.keys.content)
+        t.set_extra(key, x)
+        let node: u32 = w.add(mut t, uq.yaml.Node { parent: e.node, key })
+        let _: Tail = r.put_texts(Elem { node, ..e }, mut t)
+    }
+    let g: u32 = e.group
+    while g != 0 {
+        let k: Group = r.groups[g]
+        let key: u32 = w.key(mut t, k.name)
+        let notes: uq.yaml.Extra = uq.yaml.Extra { foot: to_yaml_comment(src, mut t, k.foot) }
+        if g == e.group { notes.head = x.head }
+        let node: u32 = w.add(mut t, uq.yaml.Node { parent: e.node, key })
+        if k.first == k.last {
+            r.move_head(src, k.first, mut notes.head, mut t)
+            r.elems[k.first].node = node
+        } else { r.build_list(k.first, node, mut t) }
+        t.set_extra(key, notes)
+        g = k.next
+    }
+}
+
 /// The head comment of a text goes on its key, and that of an empty element behind it.
-priv fn Reader.move_head(mut r: Reader, src: [u8], node: u32, mut head: uq.yaml.Text, mut t: uq.yaml.Tree) {
-    let at: u32 = r.ended.lookup(node) ?? 0
-    let text: uq.yaml.Text = r.notes[at].head
-    if t.kind(node) is .Map || text.len == 0 { return }
-    r.notes[at].head = uq.yaml.Text {}
-    if t.tag(node) == uq.yaml.TAG_NULL { r.notes[at].line = text; return }
+priv fn Reader.move_head(mut r: Reader, src: [u8], elem: u32, mut head: uq.yaml.Text, mut t: uq.yaml.Tree) {
+    let e: Elem = r.elems[elem]
+    if e.group != 0 || r.notes[e.notes].head.len == 0 { return }
+    let text: uq.yaml.Text = r.notes[e.notes].head
+    r.notes[e.notes].head = uq.yaml.Text {}
+    if e.texts == 0 { r.notes[e.notes].line = text; return }
     let b: Vec<u8> = uq.trim(t.bytes(src, text)).to_vec()
     let cut: uq.yaml.Text = t.keep(b.view_of())
     head = join(src, mut t, head, cut, "\n")
+}
+
+priv fn Reader.build_list(mut r: Reader, first: u32, node: u32, mut t: uq.yaml.Tree) {
+    t.nodes[node].kind = .Seq
+    t.nodes[node].tag = uq.yaml.TAG_SEQ
+    let w: Tail = Tail { parent: node }
+    let k: u32 = first
+    while k != 0 {
+        r.elems[k].node = w.add(mut t, uq.yaml.Node { parent: node, key: uq.NEW_INDEX | w.count })
+        k = r.elems[k].next
+    }
 }

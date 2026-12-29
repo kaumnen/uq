@@ -40,7 +40,7 @@ priv fn run_list(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad
             .First => first(mut e, c, id, x)?
             .Reverse => {
                 if !(e.kind(id) is .Seq) { fail Bad { msg: "the node is not an array (it's a ${e.tag_name(id)})" } }
-                let style: u8 = e.t.style(id)
+                let style: u8 = e.t.nodes[id].style
                 let items: Vec<u32> = e.children(id)
                 items.reverse()
                 e.seq_like(id, style, items)
@@ -73,7 +73,7 @@ pub fn random_below(n: u64) -> u64 needs { std.sys.Random } fails { Bad } {
 /// A new sequence with copies of `items` in the place of `id`, with its comments.
 priv fn Eval.seq_like(mut e: Eval, id: u32, style: u8, items: Vec<u32>) -> u32 {
     let new: u32 = e.replacement(id, .Seq, yaml.TAG_SEQ, yaml.Text {})
-    e.t.set_style(new, style)
+    e.t.nodes[new].style = style
     e.take_comments(new, id)
     let w: Tail = Tail { parent: new }
     for i in 0..items.len() { e.add_item(mut w, items[i]) }
@@ -89,7 +89,7 @@ priv fn map_one(mut e: Eval, c: Ctx, id: u32, x: Exp) -> u32 needs { World } fai
     if all.len == 0 && x.op == Op.Map { return e.twin(id) }
     let r: Ctx = if x.op == Op.Map { run(mut e, all, x.rhs)? } else { op_select(mut e, all, x)? }
     let new: u32 = e.collect(r)
-    e.t.set_style(new, e.t.style(id))
+    e.t.nodes[new].style = e.t.nodes[id].style
     new
 }
 
@@ -138,7 +138,7 @@ priv fn Eval.delete_values(mut e: Eval, map: u32, values: Vec<u32>) fails { Unsu
     if values.len() == 0 { return }
     e.touch(map)?
     let k: u32 = e.first(map)
-    e.t.set_child(map, 0)
+    e.t.nodes[map].child = 0
     let w: Tail = Tail { parent: map }
     let i: u64 = 0
     while k != 0 {
@@ -159,7 +159,7 @@ priv fn Eval.delete_value(mut e: Eval, map: u32, value: u32) fails { Unsupported
     let gone: u64 = old.len()
     for i in 0..old.len() / 2 { if old[i * 2 + 1] == value { gone = i * 2; break } }
     if gone == old.len() { return }
-    e.t.set_child(map, 0)
+    e.t.nodes[map].child = 0
     let w: Tail = Tail { parent: map }
     for i in 0..old.len() { if i != gone && i != gone + 1 { e.link(mut w, old[i]) } }
     e.move_key_comment(map)
@@ -243,8 +243,8 @@ priv fn Eval.to_entries(mut e: Eval, id: u32) -> u32 fails { Bad } {
 priv fn Eval.from_entries(mut e: Eval, id: u32) -> u32 fails { Bad, Unsupported } {
     if !(e.kind(id) is .Seq) { fail Bad { msg: "from entries only runs against arrays" } }
     let new: u32 = e.copy_bare(id)
-    e.t.set_kind(new, .Map)
-    e.t.set_tag(new, yaml.TAG_MAP)
+    e.t.nodes[new].kind = .Map
+    e.t.nodes[new].tag = yaml.TAG_MAP
     let w: Tail = Tail { parent: new }
     let key_name: yaml.Text = e.t.keep("key")
     let value_name: yaml.Text = e.t.keep("value")
@@ -290,7 +290,7 @@ priv fn with_entries(mut e: Eval, c: Ctx, id: u32, x: Exp) -> u32 needs { World 
         k = next
     }
     e.take_comments(new, list)
-    if e.t.extra_id(new) != 0 {
+    if e.t.nodes[new].extra != 0 {
         let more: yaml.Extra = e.t.extra(new)
         more.line = yaml.Text {}
         e.t.set_extra(new, more)
@@ -377,7 +377,7 @@ priv fn group(mut e: Eval, c: Ctx, id: u32, x: Exp) -> u32 needs { World } fails
     if unique {
         let items: Vec<u32> = []
         for i in 0..groups.len() { items.push(groups[i][0]) }
-        let style: u8 = e.t.style(id)
+        let style: u8 = e.t.nodes[id].style
         return e.seq_like(id, style, items)
     }
     let new: u32 = e.replacement(id, .Seq, yaml.TAG_SEQ, yaml.Text {})
@@ -406,7 +406,7 @@ priv fn Eval.flatten(mut e: Eval, id: u32, depth: i64) fails { Unsupported } {
         } else { items.push(k) }
         k = e.next(k)
     }
-    e.t.set_child(id, 0)
+    e.t.nodes[id].child = 0
     let w: Tail = Tail { parent: id }
     for i in 0..items.len() { e.add_item(mut w, items[i]) }
 }
@@ -434,7 +434,7 @@ priv fn Eval.pivot(mut e: Eval, id: u32) -> u32 fails { Bad } {
             if map {
                 let name: str = std.text.from_utf8_lossy(e.value(k))
                 at = seen.get(name) ?? cols.len()
-                if at == cols.len() { names.push(e.t.text(k)); seen.insert(name, at) }
+                if at == cols.len() { names.push(e.t.nodes[k].text); seen.insert(name, at) }
                 k = e.next(k)
             }
             if at == cols.len() { cols.push([]) }

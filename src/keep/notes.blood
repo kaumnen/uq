@@ -13,7 +13,7 @@ pub struct Feet {
     priv end: u64 = 0
 }
 
-pub fn Keep.mark_sum(k: Keep, s: [u8], i: u64) -> u64 { sum_notes(s[k.marks[i].at.to_u64()..mark_end(k.marks[i])]) }
+priv fn Keep.mark_sum(k: Keep, s: [u8], i: u64) -> u64 { sum_notes(s[k.marks[i].at.to_u64()..mark_end(k.marks[i])]) }
 
 /// Finds the lines of `b` in the comments `i..to`: the number of the first one and the one behind the last.
 priv fn Keep.seek(k: Keep, s: [u8], i: u64, to: u64, b: [u8]) -> (u64, u64) fails { NoWay } {
@@ -37,9 +37,9 @@ priv fn Keep.seek(k: Keep, s: [u8], i: u64, to: u64, b: [u8]) -> (u64, u64) fail
 /// The number of the first comment above an entry, or of the next one below that place.
 pub fn Keep.head_mark(k: Keep, t: uq.yaml.Tree, s: [u8], x: Item) -> u64 fails { NoWay } {
     let to: u64 = k.mark_at(x.at)
-    let b: [u8] = t.bytes(s, k.extra(t, x.id()).head)
+    let b: [u8] = t.bytes(s, k.extra(x.id()).head)
     // some may be behind the `-`
-    let i: u64 = if x.key == 0 && b.len > 0 { k.mark_at(k.node(t, x.val).pos.to_u64()) } else { to }
+    let i: u64 = if x.key == 0 && b.len > 0 { k.mark_at(k.node(x.val).pos.to_u64()) } else { to }
     let end: u64 = b.len
     while end > 0 {
         let from: u64 = line_start(b, end)
@@ -96,28 +96,28 @@ pub fn Keep.feet(k: Keep, t: uq.yaml.Tree, s: [u8], x: Item) -> Feet fails { NoW
     // the last entries, from the outside in
     let ends: Vec<uq.yaml.Text> = []
     let at: u32 = x.val
-    while is_block(k.node(t, at)) {
-        let map: bool = k.node(t, at).kind is .Map
+    while is_block(k.node(at)) {
+        let map: bool = k.node(at).kind is .Map
         let key: u32 = 0
-        let c: u32 = k.node(t, at).child
+        let c: u32 = k.node(at).child
         while c != 0 {
             key = c
-            if map { c = k.node(t, c).next }
+            if map { c = k.node(c).next }
             at = c
-            c = k.node(t, c).next
+            c = k.node(c).next
         }
-        if map { ends.push(k.extra(t, key).foot) }
-        ends.push(k.extra(t, at).foot)
+        if map { ends.push(k.extra(key).foot) }
+        ends.push(k.extra(at).foot)
     }
     let inner: u64 = from
     for i in 0..ends.len() { inner = k.seek(s, inner, to, t.bytes(s, ends[ends.len() - 1 - i]))?.1 }
-    let val: [u8] = t.bytes(s, k.extra(t, x.val).foot)
+    let val: [u8] = t.bytes(s, k.extra(x.val).foot)
     let own: (u64, u64) = try { k.seek(s, inner, to, val)? } catch {
         // it can be between the brackets
-        NoWay {} => { if k.node(t, x.val).style & uq.yaml.FLOW == 0 { fail NoWay {} }; (inner, inner) }
+        NoWay {} => { if k.node(x.val).style & uq.yaml.FLOW == 0 { fail NoWay {} }; (inner, inner) }
     }
-    if x.key == 0 || k.extra(t, x.key).foot.len == 0 { return Feet { from: from, inner: inner, own: own.0, end: own.1 } }
-    let more: (u64, u64) = k.seek(s, own.1, to, t.bytes(s, k.extra(t, x.key).foot))?
+    if x.key == 0 || k.extra(x.key).foot.len == 0 { return Feet { from: from, inner: inner, own: own.0, end: own.1 } }
+    let more: (u64, u64) = k.seek(s, own.1, to, t.bytes(s, k.extra(x.key).foot))?
     Feet { from: from, inner: inner, own: if own.0 < own.1 { own.0 } else { more.0 }, end: more.1 }
 }
 
@@ -166,12 +166,12 @@ pub fn Keep.old_notes(k: Keep, t: uq.yaml.Tree, s: [u8], id: u32, own: bool, mut
     while todo.len() > 0 {
         let at: u32 = todo[todo.len() - 1]
         todo.truncate(todo.len() - 1)
-        if k.node(t, at).extra != 0 && (own || at != id) {
-            let x: uq.yaml.Extra = k.extra(t, at)
+        if k.node(at).extra != 0 && (own || at != id) {
+            let x: uq.yaml.Extra = k.extra(at)
             for c in [x.head, x.line, x.foot] { push_sums(t.bytes(s, c), mut out) }
         }
-        let c: u32 = if is_list(k.node(t, at)) { k.node(t, at).child } else { 0 }
-        while c != 0 { todo.push(c); c = k.node(t, c).next }
+        let c: u32 = if is_list(k.node(at)) { k.node(at).child } else { 0 }
+        while c != 0 { todo.push(c); c = k.node(c).next }
     }
 }
 
@@ -233,8 +233,8 @@ pub fn Keep.drop_moved(mut k: Keep, t: uq.yaml.Tree, s: [u8], f: Fresh, at: u64,
         todo.truncate(todo.len() - 1)
         let x: uq.yaml.Extra = t.extra(id)
         for c in [x.head, x.line, x.foot] { push_sums(t.bytes(s, c), mut all) }
-        let c: u32 = if is_list(t.node(id)) { t.child(id) } else { 0 }
-        while c != 0 { todo.push(c); c = t.next(c) }
+        let c: u32 = if is_list(t.nodes[id]) { t.nodes[id].child } else { 0 }
+        while c != 0 { todo.push(c); c = t.nodes[c].next }
     }
     let now: Map<u64, u64> = tally(all)
     for m in k.mark_at(at)..to {
@@ -284,7 +284,7 @@ priv fn join_notes(key: Option<uq.yaml.Extra>, val: uq.yaml.Extra) -> Notes fail
 pub fn Keep.entry_notes(mut k: Keep, t: uq.yaml.Tree, s: [u8], x: Item, f: Fresh, flow: bool) fails { NoWay } {
     if (x.key == 0 || k.same_notes(t, s, x.key, f.key)) && k.same_notes(t, s, x.val, f.val) { return }
     if flow { fail NoWay {} }
-    let a: Notes = join_notes(if x.key != 0 { .Some(k.extra(t, x.key)) } else { .None }, k.extra(t, x.val))?
+    let a: Notes = join_notes(if x.key != 0 { .Some(k.extra(x.key)) } else { .None }, k.extra(x.val))?
     let b: Notes = join_notes(if f.key != 0 { .Some(t.extra(f.key)) } else { .None }, t.extra(f.val))?
     if f.key != 0 && t.extra(f.key).line.len > 0 && t.extra(f.val).line.len > 0 {
         // there is room for one of them, the new one
@@ -294,7 +294,7 @@ pub fn Keep.entry_notes(mut k: Keep, t: uq.yaml.Tree, s: [u8], x: Item, f: Fresh
     }
     let col: u64 = x.at - line_start(s, x.at)
     // something new is there now, not the old one without its comments
-    let fresh: bool = t.pos(f.id()) != k.node(t, x.id()).pos
+    let fresh: bool = t.nodes[f.id()].pos != k.node(x.id()).pos
     if !is_same_note(t, s, a.inner, b.inner) { fail NoWay {} }
     if fresh && b.head.len == 0 && a.head.len > 0 && k.is_left(t, s, x, col)? { k.come = add(k.come, sum_notes(t.bytes(s, a.head))) }
     else if !is_same_note(t, s, a.head, b.head) {
@@ -303,7 +303,7 @@ pub fn Keep.entry_notes(mut k: Keep, t: uq.yaml.Tree, s: [u8], x: Item, f: Fresh
         let text: uq.yaml.Text = k.put(lines.view_of())
         k.replace(s, k.head_start(t, s, x)?, line_start(s, x.at), text, VALUE)
     }
-    if !is_same_note(t, s, a.line, b.line) { k.line_note(t, s, x, t.bytes(s, b.line), is_block(t.node(f.val)))? }
+    if !is_same_note(t, s, a.line, b.line) { k.line_note(t, s, x, t.bytes(s, b.line), is_block(t.nodes[f.val]))? }
     if !is_same_note(t, s, a.foot, b.foot) {
         let lines: std.bytes.Bytes = note_lines(t.bytes(s, b.foot), col)
         if a.foot.len > 0 {
@@ -332,7 +332,7 @@ priv fn is_same_note(t: uq.yaml.Tree, s: [u8], a: uq.yaml.Text, b: uq.yaml.Text)
 
 /// The comment behind an entry, for a block behind its first line.
 pub fn Keep.line_note(mut k: Keep, t: uq.yaml.Tree, s: [u8], x: Item, b: [u8], block: bool) fails { NoWay } {
-    let v: uq.yaml.Node = k.node(t, x.val)
+    let v: uq.yaml.Node = k.node(x.val)
     if is_block(v) && !block {
         // all lines of the old value are gone
         if b.len == 0 { return }

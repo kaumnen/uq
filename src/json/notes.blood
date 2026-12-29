@@ -62,12 +62,13 @@ priv fn Reader.take(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, n: u64, line:
     if old.len > 0 { t.keep(out.view_of()) } else { t.keep_raw(out.view_of(), source) }
 }
 
-/// The comments before a node, `value` when it is that of a key. One between a key and its value goes behind the value.
+/// The comments before a node. One between a key and its value goes behind the value.
 @cold
-pub fn Reader.add_notes(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32, value: bool) {
+pub fn Reader.add_notes(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32) {
+    let n: uq.yaml.Node = t.nodes[id]
     let x: uq.yaml.Extra = t.extra(id)
     let all: u64 = r.notes.len()
-    if value { x.line = r.take(src, mut t, all, true, x.line) }
+    if n.key != 0 && n.key & uq.yaml.AT_INDEX == 0 && n.key != uq.yaml.IS_KEY { x.line = r.take(src, mut t, all, true, x.line) }
     else { x.head = r.take(src, mut t, all, false, x.head) }
     t.set_extra(id, x)
 }
@@ -85,6 +86,13 @@ pub fn Reader.add_line(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32, f
     t.set_extra(id, x)
 }
 
+/// Comments behind the opening bracket of `id`.
+@cold
+pub fn Reader.add_opener(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32) {
+    let n: uq.yaml.Node = t.nodes[id]
+    if n.key != 0 && n.key & uq.yaml.AT_INDEX == 0 { r.add_line(src, mut t, n.key, n.pos.to_u64() + 1, true) }
+}
+
 @cold
 pub fn Reader.add_foot(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32) {
     let x: uq.yaml.Extra = t.extra(id)
@@ -95,12 +103,14 @@ pub fn Reader.add_foot(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32) {
 
 /// After a document: comments up to the end of the input are the line of its root, others belong to the next one.
 @inline
-pub fn Reader.end(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, root: u32) {
+pub fn Reader.end(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) {
     let from: u64 = r.at
     let at: u64 = skip_space(src, from)
     if byte_at(src, at) != '/' { return }
     // a mistake there fails with the next document
     r.skip(src) catch { uq.Bad { .. } => { r.notes.clear(); r.at = from; return } }
+    let root: u32 = (t.nodes.len() - 1).to_u32()
+    while t.nodes[root].parent != 0 { root = t.nodes[root].parent }
     if r.at < src.len { return r.add_line(src, mut t, root, from, true) }
     let x: uq.yaml.Extra = t.extra(root)
     let n: u64 = r.notes.len()
@@ -110,8 +120,8 @@ pub fn Reader.end(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, root: u32) {
 
 /// Puts comments behind and before a closing bracket where YAML and others have a place for them.
 pub fn move_notes(mut t: uq.yaml.Tree, src: [u8], root: u32) {
-    for id in root..t.len().to_u32() {
-        let n: uq.yaml.Node = t.node(id)
+    for id in root..t.nodes.len().to_u32() {
+        let n: uq.yaml.Node = t.nodes[id]
         if n.kind is .Scalar || n.child == 0 || n.extra == 0 { continue }
         let x: uq.yaml.Extra = t.extra(id)
         if id == root {
@@ -120,8 +130,8 @@ pub fn move_notes(mut t: uq.yaml.Tree, src: [u8], root: u32) {
         } else {
             let last: u32 = n.child
             loop {
-                let next: u32 = t.next(last)
-                if next == 0 || (n.kind is .Map && t.next(next) == 0) { break }
+                let next: u32 = t.nodes[last].next
+                if next == 0 || (n.kind is .Map && t.nodes[next].next == 0) { break }
                 last = next
             }
             if x.foot.len > 0 {

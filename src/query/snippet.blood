@@ -8,7 +8,7 @@ pub fn Eval.import(mut e: Eval, t: yaml.Tree, src: [u8]) -> u32 fails { Unsuppor
     e.t.side.push_bytes(src)
     e.t.side.push_bytes(t.side.view_of())
     let m: Move = Move { src: side.to_u32() | yaml.SIDE, side: (side + src.len).to_u32() }
-    let nodes: u32 = e.t.len().to_u32() - 1
+    let nodes: u32 = e.t.nodes.len().to_u32() - 1
     let extras: u32 = e.t.extras.len().to_u32() - 1
     let margins: u32 = e.t.margins.len().to_u32() - 1
     let tags: Vec<u16> = []
@@ -16,15 +16,8 @@ pub fn Eval.import(mut e: Eval, t: yaml.Tree, src: [u8]) -> u32 fails { Unsuppor
         let name: yaml.Text = t.tags[i]
         tags.push(e.t.tag_id(e.src.view_of(), t.bytes(src, name), m.text(name))?)
     }
-    for i in 1..t.extras.len() {
-        let x: yaml.Extra = t.extras[i]
-        e.t.extras.push(yaml.Extra {
-            anchor: m.text(x.anchor), head: m.text(x.head), line: m.text(x.line), foot: m.text(x.foot)
-            margin: if x.margin == 0 { 0 } else { x.margin + margins }
-        })
-    }
-    for i in 1..t.len() {
-        let n: yaml.Node = t.node(i.to_u32())
+    for i in 1..t.nodes.len() {
+        let n: yaml.Node = t.nodes[i]
         n.text = m.text(n.text)
         if n.next != 0 { n.next += nodes }
         if n.child != 0 { n.child += nodes }
@@ -33,7 +26,14 @@ pub fn Eval.import(mut e: Eval, t: yaml.Tree, src: [u8]) -> u32 fails { Unsuppor
         if n.extra != 0 { n.extra += extras }
         if n.pos != yaml.NO_POS { n.pos = yaml.FAR_POS }
         if n.tag >= yaml.TAG_OTHER { n.tag = tags[(n.tag - yaml.TAG_OTHER).to_u64()] }
-        let _: u32 = e.t.add(n)
+        e.t.nodes.push(n)
+    }
+    for i in 1..t.extras.len() {
+        let x: yaml.Extra = t.extras[i]
+        e.t.extras.push(yaml.Extra {
+            anchor: m.text(x.anchor), head: m.text(x.head), line: m.text(x.line), foot: m.text(x.foot)
+            margin: if x.margin == 0 { 0 } else { x.margin + margins }
+        })
     }
     for i in 1..t.margins.len() {
         let x: yaml.Margin = t.margins[i]
@@ -67,7 +67,7 @@ pub fn read_snippet(b: [u8], header: bool, mut t: yaml.Tree) -> u32 fails { Bad,
     let lead: std.bytes.Bytes = std.bytes.Bytes.new()
     let .Some(id) = read_first(b, header, false, mut t, mut lead)? else { fail Bad { msg: "there is no YAML in it" } }
     let note: yaml.Text = t.keep(lead.view_of())
-    let n: yaml.Node = t.node(id)
+    let n: yaml.Node = t.nodes[id]
     let scalar: bool = n.kind is .Scalar
     if scalar && n.tag == yaml.TAG_AUTO { n.tag = yaml.resolve(t.bytes(b, n.text)) }
     let x: yaml.Extra = t.extra(id)
@@ -77,7 +77,7 @@ pub fn read_snippet(b: [u8], header: bool, mut t: yaml.Tree) -> u32 fails { Bad,
         scalar = true
     }
     n.pos = yaml.NO_POS
-    t.set_node(id, n)
+    t.nodes[id] = n
     if scalar { x.line = note } else { x.head = note }
     t.set_extra(id, x)
     id
@@ -126,7 +126,7 @@ pub fn snippet_tag(b: [u8], header: bool) -> Option<u16> fails { Unsupported } {
         Bad { .. } => return .None
         _ => ?
     }
-    let tag: u16 = t.tag(id)
+    let tag: u16 = t.nodes[id].tag
     if tag >= yaml.TAG_OTHER { fail Unsupported { what: "a tag inside of a tagged value" } }
     .Some(tag)
 }

@@ -12,13 +12,13 @@ pub fn move_notes(mut t: uq.yaml.Tree, src: [u8], root: u32) {
         todo.truncate(todo.len() - 1)
         let map: bool = is_map(t, id)
         let last: u32 = 0
-        let k: u32 = t.child(id)
+        let k: u32 = t.nodes[id].child
         while k != 0 {
-            let v: u32 = if map { t.next(k) } else { k }
-            if t.extra_id(v) != 0 { if map { move_to_key(mut t, src, k, v) } else { move_in_list(mut t, src, v) } }
-            if t.child(v) != 0 { todo.push(v) }
+            let v: u32 = if map { t.nodes[k].next } else { k }
+            if t.nodes[v].extra != 0 { if map { move_to_key(mut t, src, k, v) } else { move_in_list(mut t, src, v) } }
+            if t.nodes[v].child != 0 { todo.push(v) }
             last = k
-            k = t.next(v)
+            k = t.nodes[v].next
         }
         // those below a header are above its key
         let m: uq.yaml.Margin = t.margin(id)
@@ -35,7 +35,7 @@ pub fn move_notes(mut t: uq.yaml.Tree, src: [u8], root: u32) {
 
 /// The comments right above the first key are for that key, when an empty line separates them from others.
 priv fn move_top(mut t: uq.yaml.Tree, src: [u8], root: u32) {
-    let first: u32 = t.child(root)
+    let first: u32 = t.nodes[root].child
     let b: Vec<u8> = t.bytes(src, above(t, root, true)).to_vec()
     let gap: u64 = b.len()
     while gap > 1 && !(b[gap - 1] == '\n' && b[gap - 2] == '\n') { gap -= 1 }
@@ -52,10 +52,10 @@ priv fn move_to_key(mut t: uq.yaml.Tree, src: [u8], key: u32, id: u32) {
     let y: uq.yaml.Extra = t.extra(key)
     y.head = joined_notes(mut t, src, y.head, x.head, '\n')
     x.head = uq.yaml.Text {}
-    if !(t.kind(id) is .Scalar) {
+    if !(t.nodes[id].kind is .Scalar) {
         let line: uq.yaml.Text = joined_notes(mut t, src, joined_notes(mut t, src, m.line, m.open, ' '), x.line, ' ')
         // an empty one is on the line of its key
-        if t.child(id) == 0 { x.line = line } else { y.line = line; x.line = uq.yaml.Text {} }
+        if t.nodes[id].child == 0 { x.line = line } else { y.line = line; x.line = uq.yaml.Text {} }
     }
     t.set_extra(id, x)
     t.set_extra(key, y)
@@ -67,7 +67,7 @@ priv fn move_in_list(mut t: uq.yaml.Tree, src: [u8], id: u32) {
     let m: uq.yaml.Margin = t.margin(id)
     x.head = without_gaps(mut t, src, above(t, id, false))
     x.line = joined_notes(mut t, src, m.open, joined_notes(mut t, src, x.line, m.line, ' '), ' ')
-    if t.child(id) != 0 {
+    if t.nodes[id].child != 0 {
         x.head = joined_notes(mut t, src, x.head, x.line, '\n')
         x.line = uq.yaml.Text {}
     }

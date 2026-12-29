@@ -8,7 +8,7 @@ test "spans say where things are" {
     let e: Entry = x.entry(0)
     assert x.entries.len() == 2 && x.names.len() == 4 && x.comments.len() == 1
     assert b[e.at..e.end].eq("a.\"b c\" = [1, { d = 'x' }]")
-    assert b[x.at(e.value)..x.end(e.value)].eq("[1, { d = 'x' }]")
+    assert b[t.nodes[e.value].pos.to_u64()..x.ends[e.value.to_u64()].to_u64()].eq("[1, { d = 'x' }]")
     assert b[x.name(1).at..x.name(1).end].eq("\"b c\"") && t.bytes(b, x.name(1).text).eq("b c")
     assert x.entry(1).list && x.entry(1).value == 0 && b[x.entry(1).at..x.entry(1).end].eq("[[ f ]]")
 }

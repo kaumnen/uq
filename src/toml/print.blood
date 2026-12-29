@@ -21,7 +21,7 @@ priv const MAX_DEPTH: u32 = 10_000
 
 /// Prints one node and all below it, aliases have to be gone.
 pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) fails { uq.Bad, uq.Unsupported } {
-    let n: uq.yaml.Node = t.bare(id)
+    let n: uq.yaml.Node = t.nodes[id]
     let p: Printer = Printer { quoter: uq.Quoter.new(), path: std.bytes.Bytes.new() }
     if n.kind is .Scalar {
         p.push_above(t, src, id, true, mut out)
@@ -44,10 +44,10 @@ pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) fails
 }
 
 @inline
-priv fn is_map(t: uq.yaml.Tree, id: u32) -> bool { t.kind(id) is .Map }
+priv fn is_map(t: uq.yaml.Tree, id: u32) -> bool { t.nodes[id].kind is .Map }
 
 @inline
-priv fn is_inline(t: uq.yaml.Tree, id: u32) -> bool { t.style(id) & uq.yaml.BLOCK == uq.yaml.INLINE }
+priv fn is_inline(t: uq.yaml.Tree, id: u32) -> bool { t.nodes[id].style & uq.yaml.BLOCK == uq.yaml.INLINE }
 
 pub fn tag_of(t: uq.yaml.Tree, src: [u8], n: uq.yaml.Node) -> u16 {
     if n.tag == uq.yaml.TAG_AUTO { uq.yaml.resolve(t.bytes(src, n.text)) } else { n.tag }
@@ -55,17 +55,17 @@ pub fn tag_of(t: uq.yaml.Tree, src: [u8], n: uq.yaml.Node) -> u16 {
 
 /// TOML has no null, keys that have it are left out.
 priv fn is_null(t: uq.yaml.Tree, src: [u8], id: u32) -> bool {
-    let n: uq.yaml.Node = t.bare(id)
+    let n: uq.yaml.Node = t.nodes[id]
     n.kind is .Scalar && tag_of(t, src, n) == uq.yaml.TAG_NULL
 }
 
 /// An array that has only maps. With `strict` none of them may be an inline table.
 pub fn has_tables(t: uq.yaml.Tree, id: u32, strict: bool) -> bool {
-    let k: u32 = t.child(id)
-    if k == 0 || !(t.kind(id) is .Seq) { return false }
+    let k: u32 = t.nodes[id].child
+    if k == 0 || !(t.nodes[id].kind is .Seq) { return false }
     while k != 0 {
         if !is_map(t, k) || (strict && is_inline(t, k)) { return false }
-        k = t.next(k)
+        k = t.nodes[k].next
     }
     true
 }
@@ -81,14 +81,14 @@ priv fn Printer.root(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut ou
     let below: uq.yaml.Text = t.margin(id).below
     // a pair below a header would belong to that
     for pass in 0u32..3 {
-        let k: u32 = t.child(id)
+        let k: u32 = t.nodes[id].child
         while k != 0 {
-            let v: u32 = t.next(k)
+            let v: u32 = t.nodes[k].next
             let when: u32 = if !is_plain(t, v) { 2 } else if is_map(t, v) { 1 } else { 0 }
             if when == pass {
                 if pass == 2 { p.child(t, src, k, true, mut out)? } else { p.pair(t, src, k, mut out)? }
             }
-            k = t.next(v)
+            k = t.nodes[v].next
         }
     }
     p.lines(t.bytes(src, below), mut out)
@@ -98,18 +98,18 @@ priv fn Printer.root(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut ou
 priv fn Printer.child(mut p: Printer, t: uq.yaml.Tree, src: [u8], key: u32, spaced: bool, mut out: std.bytes.Bytes)
     fails { uq.Unsupported } {
     p.deeper()?
-    let v: u32 = t.next(key)
+    let v: u32 = t.nodes[key].next
     let mark: u64 = p.path.len()
     if mark > 0 { p.path.push_byte('.') }
-    push_key(mut p.quoter, t.bytes(src, t.text(key)), mut p.path)
+    push_key(mut p.quoter, t.bytes(src, t.nodes[key].text), mut p.path)
     if is_map(t, v) { p.table(t, src, v, mut out)? } else {
         if spaced { p.space(mut out) }
-        let k: u32 = t.child(v)
+        let k: u32 = t.nodes[v].child
         while k != 0 {
             if above(t, k, true).len > 0 { p.space(mut out) }
             p.header(t, src, k, true, mut out)
             p.body(t, src, k, mut out)?
-            k = t.next(k)
+            k = t.nodes[k].next
         }
     }
     p.path.truncate(mark)
@@ -143,12 +143,12 @@ priv fn Printer.header(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, list
 /// A map that only has tables gets no header when it has no comments.
 priv fn Printer.table(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes)
     fails { uq.Unsupported } {
-    let k: u32 = t.child(id)
+    let k: u32 = t.nodes[id].child
     let bare: bool = k != 0
     while k != 0 && bare {
-        let v: u32 = t.next(k)
+        let v: u32 = t.nodes[k].next
         bare = !is_plain(t, v) || is_null(t, src, v)
-        k = t.next(v)
+        k = t.nodes[v].next
     }
     let m: uq.yaml.Margin = t.margin(id)
     if !bare || above(t, id, true).len + m.line.len + m.below.len > 0 {
@@ -156,11 +156,11 @@ priv fn Printer.table(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut o
         p.header(t, src, id, false, mut out)
     }
     if !bare { return p.body(t, src, id, mut out)? }
-    k = t.child(id)
+    k = t.nodes[id].child
     while k != 0 {
-        let v: u32 = t.next(k)
+        let v: u32 = t.nodes[k].next
         if !is_plain(t, v) { p.child(t, src, k, true, mut out)? }
-        k = t.next(v)
+        k = t.nodes[v].next
     }
 }
 
@@ -168,14 +168,14 @@ priv fn Printer.table(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut o
 priv fn Printer.body(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes)
     fails { uq.Unsupported } {
     for pass in 0u32..3 {
-        let k: u32 = t.child(id)
+        let k: u32 = t.nodes[id].child
         while k != 0 {
-            let v: u32 = t.next(k)
+            let v: u32 = t.nodes[k].next
             let when: u32 = if is_plain(t, v) { 0 } else if is_map(t, v) { 2 } else { 1 }
             if when == pass {
                 if pass == 0 { p.pair(t, src, k, mut out)? } else { p.child(t, src, k, false, mut out)? }
             }
-            k = t.next(v)
+            k = t.nodes[v].next
         }
     }
 }
@@ -183,11 +183,11 @@ priv fn Printer.body(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut ou
 /// `key = value`
 priv fn Printer.pair(mut p: Printer, t: uq.yaml.Tree, src: [u8], key: u32, mut out: std.bytes.Bytes)
     fails { uq.Unsupported } {
-    let v: u32 = t.next(key)
+    let v: u32 = t.nodes[key].next
     if is_null(t, src, v) { return }
     p.gap = true
     p.push_above(t, src, v, false, mut out)
-    push_key(mut p.quoter, t.bytes(src, t.text(key)), mut out)
+    push_key(mut p.quoter, t.bytes(src, t.nodes[key].text), mut out)
     out.push_str(" = ")
     p.value(t, src, v, mut out)?
     push_behind(t.bytes(src, t.extra(v).line), mut out)
@@ -223,17 +223,17 @@ priv fn is_same(a: uq.yaml.Text, b: uq.yaml.Text) -> bool { a.len == b.len && (a
 
 /// Is there a comment in this value?
 pub fn has_notes(t: uq.yaml.Tree, id: u32) -> bool {
-    let n: uq.yaml.Node = t.bare(id)
+    let n: uq.yaml.Node = t.nodes[id]
     if n.kind is .Scalar { return false }
     let list: bool = n.kind is .Seq
     let m: uq.yaml.Margin = t.margin(id)
     if (list || m.noted) && m.open.len + m.below.len > 0 { return true }
     let k: u32 = n.child
     while k != 0 {
-        let v: u32 = if list { k } else { t.next(k) }
+        let v: u32 = if list { k } else { t.nodes[k].next }
         if list && above(t, v, false).len + t.margin(v).line.len > 0 { return true }
         if m.noted && above(t, v, false).len + t.extra(v).line.len > 0 || has_notes(t, v) { return true }
-        k = t.next(v)
+        k = t.nodes[v].next
     }
     false
 }
@@ -248,14 +248,14 @@ priv fn is_old(t: uq.yaml.Tree, note: uq.yaml.Text, next: u32) -> bool {
 priv fn Printer.long_array(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes)
     fails { uq.Unsupported } {
     let m: uq.yaml.Margin = t.margin(id)
-    let k: u32 = t.child(id)
+    let k: u32 = t.nodes[id].child
     // empty lines between all items, or only where they were
     let airy: bool = false
     let c: u32 = if !p.tight && m.open.len + m.below.len == 0 { k } else { 0 }
     while c != 0 {
         if t.extra(c).margin != 0 { airy = false; break }
         if t.extra(c).head.len > 0 { airy = true }
-        c = t.next(c)
+        c = t.nodes[c].next
     }
     out.push_byte('[')
     if !is_old(t, m.open, k) { push_behind(t.bytes(src, m.open), mut out) }
@@ -271,7 +271,7 @@ priv fn Printer.long_array(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, 
         p.value(t, src, k, mut out)?
         out.push_byte(',')
         let line: uq.yaml.Text = t.margin(k).line
-        k = t.next(k)
+        k = t.nodes[k].next
         if !is_old(t, line, k) { push_behind(t.bytes(src, line), mut out) }
         out.push_byte('\n')
     }
@@ -290,22 +290,22 @@ priv fn Printer.long_table(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, 
     out.push_byte('\n')
     p.indent += 1
     let first: bool = true
-    let k: u32 = t.child(id)
+    let k: u32 = t.nodes[id].child
     while k != 0 {
-        let v: u32 = t.next(k)
+        let v: u32 = t.nodes[k].next
         if !is_null(t, src, v) {
             let b: [u8] = t.bytes(src, above(t, v, false))
             p.lines(if first && b.starts_with("\n") { b[1..b.len] } else { b }, mut out)
             first = false
             p.margin(mut out)
-            push_key(mut p.quoter, t.bytes(src, t.text(k)), mut out)
+            push_key(mut p.quoter, t.bytes(src, t.nodes[k].text), mut out)
             out.push_str(" = ")
             p.value(t, src, v, mut out)?
             out.push_byte(',')
             push_behind(t.bytes(src, t.extra(v).line), mut out)
             out.push_byte('\n')
         }
-        k = t.next(v)
+        k = t.nodes[v].next
     }
     p.lines(t.bytes(src, m.below), mut out)
     p.indent -= 1
@@ -335,7 +335,7 @@ priv fn Printer.lines(p: Printer, b: [u8], mut out: std.bytes.Bytes) {
 /// A map is an inline table, all goes on one line when it has no comments.
 priv fn Printer.value(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes)
     fails { uq.Unsupported } {
-    let n: uq.yaml.Node = t.bare(id)
+    let n: uq.yaml.Node = t.nodes[id]
     if n.kind is .Scalar {
         let b: [u8] = t.bytes(src, n.text)
         let tag: u16 = tag_of(t, src, n)
@@ -364,17 +364,17 @@ priv fn Printer.value(mut p: Printer, t: uq.yaml.Tree, src: [u8], id: u32, mut o
     let first: bool = true
     let k: u32 = n.child
     while k != 0 {
-        let v: u32 = if map { t.next(k) } else { k }
+        let v: u32 = if map { t.nodes[k].next } else { k }
         if !map || !is_null(t, src, v) {
             if !first { out.push_str(", ") }
             first = false
             if map {
-                push_key(mut p.quoter, t.bytes(src, t.text(k)), mut out)
+                push_key(mut p.quoter, t.bytes(src, t.nodes[k].text), mut out)
                 out.push_str(" = ")
             }
             p.value(t, src, v, mut out)?
         }
-        k = t.next(v)
+        k = t.nodes[v].next
     }
     out.push_str(if map { " }" } else { "]" })
     p.depth -= 1
@@ -427,11 +427,11 @@ pub fn emit_table(t: uq.yaml.Tree, src: [u8], id: u32, path: [u8], mut out: std.
     let p: Printer = Printer { quoter: uq.Quoter.new(), path: std.bytes.Bytes.new() }
     p.path.push_bytes(path)
     if is_map(t, id) { return p.table(t, src, id, mut out)? }
-    let k: u32 = t.child(id)
+    let k: u32 = t.nodes[id].child
     while k != 0 {
         if out.len() > 0 { out.push_byte('\n') }
         emit_item(t, src, k, path, mut out)?
-        k = t.next(k)
+        k = t.nodes[k].next
     }
 }
 

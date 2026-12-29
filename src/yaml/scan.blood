@@ -95,8 +95,6 @@ pub struct Parser {
     priv stem_note: Text = Text {}
 
     priv state: State = .StreamStart
-    /// where the colon ends, for `ValueNode`
-    priv value_end: u32 = 0
     priv states: Vec<State> = []
     priv frames: Vec<Frame> = []
     priv root: u32 = 0

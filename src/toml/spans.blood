@@ -26,27 +26,12 @@ pub struct Entry {
     pub to: u64 = 0
 }
 
-/// Where a value is.
-@derive(Copy)
-pub struct Place {
-    priv node: u32
-    pub at: u32
-    /// behind its last byte
-    pub end: u32
-}
-
-/// `Name` and `Entry` in less space, a file has many. The text of a name is in `Spans.quoted` when it is not `at..end`.
+/// `Name` and `Entry` with half the size, a file has many.
 @derive(Copy)
 priv struct SmallName {
+    priv text: uq.yaml.Text
     priv at: u32
     priv end: u32
-}
-
-@derive(Copy)
-priv struct Quoted {
-    /// the number of the name
-    priv name: u32
-    priv text: uq.yaml.Text
 }
 
 @derive(Copy)
@@ -55,11 +40,9 @@ priv struct SmallEntry {
     priv end: u32
     priv value: u32
     priv from: u32
-    /// how many names, and `LIST`
     priv parts: u32
+    priv list: bool
 }
-
-priv const LIST: u32 = 0x8000_0000
 
 pub struct Spans {
     priv on: bool = false
@@ -68,18 +51,9 @@ pub struct Spans {
     /// the pairs in inline tables by their value
     pub inner: Map<u32, Entry>
     pub names: Vec<SmallName> = []
-    priv quoted: Vec<Quoted> = []
-    /// all values, in the order of their nodes
-    pub places: Vec<Place> = []
+    /// behind the last byte of every value, `pos` is the first one
+    pub ends: Vec<u32> = []
     pub comments: Vec<uq.yaml.Text> = []
-    /// a key may be there twice, or tables and values share one
-    pub again: bool = false
-    /// some values are copies, `Tree.pos` has where they come from
-    pub copied: bool = false
-    /// only `comments` and `again` count
-    priv light: bool = false
-    /// the tree is for an expression, it doesn't get places
-    priv first: bool = false
 }
 
 pub fn Spans.new() -> Spans { Spans { inner: Map.new() } }
@@ -88,35 +62,22 @@ pub fn Spans.new() -> Spans { Spans { inner: Map.new() } }
 pub fn Spans.entry(x: Spans, i: u64) -> Entry {
     let e: SmallEntry = x.entries[i]
     let from: u64 = e.from.to_u64()
-    Entry { at: e.at.to_u64(), end: e.end.to_u64(), value: e.value, list: e.parts & LIST != 0, from: from, to: from + (e.parts & ~LIST).to_u64() }
+    Entry { at: e.at.to_u64(), end: e.end.to_u64(), value: e.value, list: e.list, from: from, to: from + e.parts.to_u64() }
 }
 
 @inline
 pub fn Spans.name(x: Spans, i: u64) -> Name {
     let n: SmallName = x.names[i]
-    let text: uq.yaml.Text = uq.yaml.Text { at: n.at, len: n.end - n.at }
-    if x.quoted.len() > 0 {
-        let lo: u64 = 0
-        let hi: u64 = x.quoted.len()
-        while lo < hi {
-            let mid: u64 = (lo + hi) / 2
-            if x.quoted[mid].name.to_u64() < i { lo = mid + 1 } else { hi = mid }
-        }
-        if lo < x.quoted.len() && x.quoted[lo].name.to_u64() == i { text = x.quoted[lo].text }
-    }
-    Name { text: text, at: n.at.to_u64(), end: n.end.to_u64() }
+    Name { text: n.text, at: n.at.to_u64(), end: n.end.to_u64() }
 }
 
 pub fn Spans.add_entry(mut x: Spans, e: Entry) {
     x.entries.push(SmallEntry {
-        at: e.at.to_u32(), end: e.end.to_u32(), value: e.value, from: e.from.to_u32(), parts: (e.to - e.from).to_u32() | (if e.list { LIST } else { 0 })
+        at: e.at.to_u32(), end: e.end.to_u32(), value: e.value, from: e.from.to_u32(), parts: (e.to - e.from).to_u32(), list: e.list
     })
 }
 
-pub fn Spans.add_name(mut x: Spans, n: Name) {
-    if n.text.at.to_u64() != n.at { x.quoted.push(Quoted { name: x.names.len().to_u32(), text: n.text }) }
-    x.names.push(SmallName { at: n.at.to_u32(), end: n.end.to_u32() })
-}
+pub fn Spans.add_name(mut x: Spans, n: Name) { x.names.push(SmallName { text: n.text, at: n.at.to_u32(), end: n.end.to_u32() }) }
 
 /// They get filled, with room for what `src` has. The same as `Tree.expect`.
 priv fn Spans.on(src: [u8]) -> Spans {
@@ -124,7 +85,7 @@ priv fn Spans.on(src: [u8]) -> Spans {
     let x: Spans = Spans { on: true, inner: Map.new() }
     x.entries.reserve(lines)
     x.names.reserve(lines)
-    x.places.reserve(lines * 2)
+    x.ends.reserve(lines * 2)
     x
 }
 
@@ -136,25 +97,6 @@ pub fn read_all(mut e: uq.Eval) -> (Option<u32>, Spans) needs { uq.World } fails
     (root, std.mem.replace(mut r.spans, Spans.new()))
 }
 
-/// The same without knowing where things are, only which comments there are and if a key may be there twice.
-pub fn read_light(mut e: uq.Eval) -> (Option<u32>, Spans) needs { uq.World } fails { uq.Bad, uq.Unsupported } {
-    let r: Reader = Reader.new(0)
-    r.spans.light = true
-    let root: Option<u32> = r.next(mut e)?
-    (root, std.mem.replace(mut r.spans, Spans.new()))
-}
-
-/// The next document gets spans, for `take_spans`.
-pub fn Reader.record(mut r: Reader, src: [u8]) {
-    r.spans = Spans.on(src)
-    r.spans.first = true
-}
-
-/// Where everything is, `.None` when that is not known.
-pub fn Reader.take_spans(mut r: Reader) -> Option<Spans> {
-    if r.spans.on { .Some(std.mem.replace(mut r.spans, Spans.new())) } else { .None }
-}
-
 /// Reads all values into `t`, they don't get a place there.
 pub fn read_spans(src: [u8], mut t: uq.yaml.Tree) -> Spans fails { uq.Bad, uq.Unsupported } {
     let r: Reader = Reader.new(0)
@@ -163,31 +105,8 @@ pub fn read_spans(src: [u8], mut t: uq.yaml.Tree) -> Spans fails { uq.Bad, uq.Un
     std.mem.replace(mut r.spans, Spans.new())
 }
 
-@inline
-pub fn Spans.add_place(mut x: Spans, id: u32, at: u64, end: u64) {
-    x.places.push(Place { node: id, at: at.to_u32(), end: end.to_u32() })
+pub fn Spans.add_value(mut x: Spans, mut t: uq.yaml.Tree, id: u32, at: u64, end: u64) {
+    t.nodes[id].pos = at.to_u32()
+    while x.ends.len() <= id.to_u64() { x.ends.push(0) }
+    x.ends[id.to_u64()] = end.to_u32()
 }
-
-/// A pair with a key without quotes.
-@inline
-pub fn Spans.add_line(mut x: Spans, key: uq.yaml.Text, end: u64, value: u32) {
-    x.entries.push(SmallEntry { at: key.at, end: end.to_u32(), value: value, from: x.names.len().to_u32(), parts: 1 })
-    x.names.push(SmallName { at: key.at, end: key.at + key.len })
-}
-
-/// Where a value was read, `.None` for one that was made later.
-pub fn Spans.place(x: Spans, id: u32) -> Option<Place> {
-    let lo: u64 = 0
-    let hi: u64 = x.places.len()
-    while lo < hi {
-        let mid: u64 = (lo + hi) / 2
-        if x.places[mid].node < id { lo = mid + 1 } else { hi = mid }
-    }
-    if lo < x.places.len() && x.places[lo].node == id { .Some(x.places[lo]) } else { .None }
-}
-
-/// Where a value starts that is in the file.
-pub fn Spans.at(x: Spans, id: u32) -> u64 { if x.place(id) is .Some(p) { p.at.to_u64() } else { 0 } }
-
-/// Where it ends.
-pub fn Spans.end(x: Spans, id: u32) -> u64 { if x.place(id) is .Some(p) { p.end.to_u64() } else { 0 } }

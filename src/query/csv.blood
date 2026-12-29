@@ -94,175 +94,80 @@ priv struct CsvReader {
     priv comma: u8
     /// where the text is in the tree
     priv base: u32
-    /// where the next field or line starts
-    priv at: u64
-    /// the map of the last row, or 0
-    priv last: u32 = 0
-    /// values that only the yaml parser knows
-    priv odd: Vec<u32> = []
+    /// where the next line starts
+    priv next: u64
+    /// the line without its break
+    priv at: u64 = 0
+    priv stop: u64 = 0
+    priv fields: Vec<yaml.Text> = []
+    /// how many fields a row has to have, 0 before the first one
+    priv width: u64 = 0
 }
 
-/// `Cell.tag` of a value for the yaml parser
-priv const ODD: u16 = 0xffff
-
-@derive(Copy)
-priv struct Cell {
-    priv text: yaml.Text = yaml.Text {}
-    priv tag: u16 = yaml.TAG_NULL
-}
-
-/// Length of the line break at `i`. A `\r` is only one before `\n` or the end.
-@inline
-priv fn csv_break(src: [u8], i: u64) -> u64 {
-    if i >= src.len { return 0 }
-    if src[i] == '\n' { return 1 }
-    if src[i] != '\r' { return 0 }
-    if i + 1 == src.len { 1 } else if src[i + 1] == '\n' { 2 } else { 0 }
-}
-
-/// Where a comma, quote or line break is, a `\r` may also be a part of the text.
-@inline
-priv fn csv_stop(src: [u8], from: u64, comma: u8) -> u64 {
-    let i: u64 = from
-    while i + 16 <= src.len {
-        let ends: u32 = csv_ends(std.simd.u8x16.load(src, i), comma)
-        if ends != 0 { return i + ends.trailing_zeros().to_u64() }
-        i += 16
-    }
-    while i < src.len && src[i] != comma && src[i] != '\n' && src[i] != '"' && src[i] != '\r' { i += 1 }
-    i
-}
-
-@inline(always)
-priv fn csv_ends(v: simd<u8, 16>, comma: u8) -> u32 { ((v == comma) | (v == '\n') | (v == '"') | (v == '\r')).bitmask() }
-
-/// Skips empty lines, false at the end.
-@inline
+/// Goes to the next line, false at the end.
 priv fn CsvReader.line(mut r: CsvReader, src: [u8]) -> bool {
+    if r.next >= src.len { return false }
+    r.at = r.next
+    r.stop = std.bytes.find_byte(src, r.at, src.len, '\n')
+    r.next = r.stop + 1
+    if r.stop > r.at && src[r.stop - 1] == '\r' { r.stop -= 1 }
+    true
+}
+
+/// Puts the next row in `fields`, false when there is none.
+priv fn CsvReader.row(mut r: CsvReader, src: [u8], mut t: yaml.Tree) -> bool fails { Bad } {
+    r.fields.clear()
     loop {
-        let n: u64 = csv_break(src, r.at)
-        if n == 0 { return r.at < src.len }
-        r.at += n
+        if !r.line(src) { return false }
+        if r.at < r.stop { break }
     }
-}
-
-/// Goes past the comma behind a field, or past the end of the line, then it is false.
-@inline
-priv fn CsvReader.more(mut r: CsvReader, src: [u8]) -> bool {
-    if r.at < src.len && src[r.at] == r.comma { r.at += 1; return true }
-    r.at += csv_break(src, r.at)
-    false
-}
-
-/// Reads one field.
-@inline
-priv fn CsvReader.cell(mut r: CsvReader, src: [u8], mut t: yaml.Tree) -> Cell fails { Bad } {
-    let from: u64 = r.at
-    if from + 16 <= src.len {
-        let v: simd<u8, 16> = std.simd.u8x16.load(src, from)
-        let ends: u32 = csv_ends(v, r.comma)
-        if ends != 0 {
-            let n: u32 = ends.trailing_zeros()
-            let end: u64 = from + n.to_u64()
-            if src[end] == r.comma || src[end] != '"' && csv_break(src, end) > 0 {
-                r.at = end
-                if n == 0 { return Cell {} }
-                return Cell { text: yaml.Text { at: r.base + from.to_u32(), len: n }, tag: short_tag(src, from, end, v) }
-            }
+    loop {
+        if r.at < r.stop && src[r.at] == '"' { r.quoted(src, mut t)? } else {
+            let to: u64 = std.bytes.find_byte(src, r.at, r.stop, r.comma)
+            if std.bytes.find_byte(src, r.at, to, '"') < to { fail Bad { msg: "bare \" in non-quoted field" } }
+            r.fields.push(yaml.Text { at: r.base + r.at.to_u32(), len: (to - r.at).to_u32() })
+            r.at = to
         }
+        if r.at == r.stop { break }
+        r.at += 1
     }
-    r.any_cell(src, mut t)?
-}
-
-@inline(never)
-priv fn CsvReader.any_cell(mut r: CsvReader, src: [u8], mut t: yaml.Tree) -> Cell fails { Bad } {
-    let from: u64 = r.at
-    if from < src.len && src[from] == '"' { return r.quoted(src, mut t)? }
-    let i: u64 = csv_stop(src, from, r.comma)
-    while i < src.len && src[i] == '\r' && csv_break(src, i) == 0 { i = csv_stop(src, i + 1, r.comma) }
-    if i < src.len && src[i] == '"' { fail Bad { msg: "bare \" in non-quoted field" } }
-    r.at = i
-    if i == from { return Cell {} }
-    Cell { text: yaml.Text { at: r.base + from.to_u32(), len: (i - from).to_u32() }, tag: cell_tag(src, from, i) }
+    if r.width == 0 { r.width = r.fields.len() }
+    if r.width != r.fields.len() { fail Bad { msg: "wrong number of fields" } }
+    true
 }
 
 /// A field in quotes, it may go on in the next line.
-priv fn CsvReader.quoted(mut r: CsvReader, src: [u8], mut t: yaml.Tree) -> Cell fails { Bad } {
-    let start: u64 = t.side.len()
-    // what is not in the side buffer yet
+priv fn CsvReader.quoted(mut r: CsvReader, src: [u8], mut t: yaml.Tree) fails { Bad } {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    // what is not in `buf` yet
     let from: u64 = r.at + 1
     let i: u64 = from
     loop {
-        let q: u64 = quote_or_cr(src, i)
-        if q == src.len { fail Bad { msg: "extraneous or missing \" in quoted-field" } }
-        if src[q] == '\r' {
-            i = q + 1
-            if i == src.len || src[i] != '\n' { continue }
+        let q: u64 = std.bytes.find_byte(src, i, r.stop, '"')
+        if q == r.stop {
             // a line break is always `\n`
-            t.side.push_bytes(src[from..q])
-            from = i
-        } else if q + 1 < src.len && src[q + 1] == '"' {
-            t.side.push_bytes(src[from..q + 1])
+            if q < src.len && src[q] == '\r' {
+                buf.push_bytes(src[from..q])
+                buf.push_byte('\n')
+                from = r.next
+            }
+            if !r.line(src) { fail Bad { msg: "extraneous or missing \" in quoted-field" } }
+            i = r.at
+        } else if q + 1 < r.stop && src[q + 1] == '"' {
+            buf.push_bytes(src[from..q + 1])
             from = q + 2
             i = from
-        } else if q + 1 == src.len || src[q + 1] == r.comma || csv_break(src, q + 1) > 0 {
+        } else if q + 1 == r.stop || src[q + 1] == r.comma {
             r.at = q + 1
-            if t.side.len() == start {
-                if from == q { return Cell {} }
-                return Cell { text: yaml.Text { at: r.base + from.to_u32(), len: (q - from).to_u32() }, tag: cell_tag(src, from, q) }
+            if buf.len() == 0 {
+                r.fields.push(yaml.Text { at: r.base + from.to_u32(), len: (q - from).to_u32() })
+            } else {
+                buf.push_bytes(src[from..q])
+                r.fields.push(t.keep(buf.view_of()))
             }
-            t.side.push_bytes(src[from..q])
-            let text: yaml.Text = yaml.Text { at: start.to_u32() | yaml.SIDE, len: (t.side.len() - start).to_u32() }
-            return Cell { text, tag: cell_tag(t.side.view_of(), start, t.side.len()) }
+            return
         } else { fail Bad { msg: "extraneous or missing \" in quoted-field" } }
     }
-}
-
-@inline
-priv fn quote_or_cr(src: [u8], from: u64) -> u64 {
-    let i: u64 = from
-    while i + 16 <= src.len {
-        let v: simd<u8, 16> = std.simd.u8x16.load(src, i)
-        let m: u32 = ((v == '"') | (v == '\r')).bitmask()
-        if m != 0 { return i + m.trailing_zeros().to_u64() }
-        i += 16
-    }
-    while i < src.len && src[i] != '"' && src[i] != '\r' { i += 1 }
-    i
-}
-
-/// Adds a map for every row to `list`.
-priv fn CsvReader.rows(mut r: CsvReader, src: [u8], names: [yaml.Text], list: u32, mut t: yaml.Tree) fails { Bad } {
-    while r.line(src) {
-        let map: u32 = t.len().to_u32()
-        let odd: u64 = r.odd.len()
-        try { r.pairs(src, names, map, mut t)? } catch {
-            Bad { msg } => { t.drop_from(map); r.odd.truncate(odd); fail Bad { msg } }
-        }
-        if r.last == 0 { t.set_child(list, map) } else { t.set_next(r.last, map) }
-        r.last = map
-    }
-}
-
-/// One row, every node comes right behind the one before.
-@inline
-priv fn CsvReader.pairs(mut r: CsvReader, src: [u8], names: [yaml.Text], map: u32, mut t: yaml.Tree) fails { Bad } {
-    let id: u32 = t.add_holder(.Map, yaml.TAG_MAP, map + 1)
-    let i: u64 = 0
-    loop {
-        let c: Cell = r.cell(src, mut t)?
-        if i < names.len {
-            t.add_text(names[i], yaml.TAG_STR, id + 2)
-            id += 2
-            let tag: u16 = c.tag
-            if tag == ODD { r.odd.push(id); tag = yaml.TAG_STR }
-            t.add_text(c.text, tag, id + 1)
-        }
-        i += 1
-        if !r.more(src) { break }
-    }
-    if i != names.len { fail Bad { msg: "wrong number of fields" } }
-    t.set_next(id, 0)
 }
 
 /// Length of the byte order mark, what comes after it is read as UTF-8 in any case.
@@ -273,90 +178,50 @@ priv fn mark_len(b: [u8]) -> u64 {
     else { 0 }
 }
 
-/// A list of maps from `x`, without links. The first row has the keys.
+/// A list of maps from `src`, which is a copy of `x`. The first row has the keys.
 /// Without `parse` a cell with a list or a map stays a string.
-pub fn Eval.read_csv(mut e: Eval, x: yaml.Text, comma: u8, parse: bool) -> Option<u32> fails { Bad, Unsupported } {
+pub fn Eval.read_csv(mut e: Eval, x: yaml.Text, src: [u8], comma: u8, parse: bool) -> Option<u32>
+    fails { Bad, Unsupported } {
     if !is_comma(comma) { fail Bad { msg: "CSV: invalid field or comment delimiter" } }
-    // the side buffer grows, so what is in there has to be copied
-    let copy: Vec<u8> = if x.at & yaml.SIDE == 0 { [] } else { e.text(x).to_vec() }
-    let src: [u8] = if x.at & yaml.SIDE == 0 { e.src.view_range(x.at.to_u64(), x.at.to_u64() + x.len.to_u64()) } else { copy.view_of() }
-    let r: CsvReader = CsvReader { comma: comma, base: x.at, at: mark_len(src) }
-    let names: Vec<yaml.Text> = []
-    if !r.line(src) { return .None }
-    loop {
-        let c: Cell = r.cell(src, mut e.t)?
-        names.push(c.text)
-        if !r.more(src) { break }
+    let r: CsvReader = CsvReader { comma: comma, base: x.at, next: mark_len(src) }
+    if !r.row(src, mut e.t)? { return .None }
+    let names: Vec<yaml.Text> = std.mem.take(mut r.fields)
+    let list: u32 = e.t.add(yaml.Node { kind: .Seq, tag: yaml.TAG_SEQ })
+    let rows: Tail = Tail { parent: list }
+    while r.row(src, mut e.t)? {
+        let map: u32 = e.t.add(yaml.Node { kind: .Map, tag: yaml.TAG_MAP })
+        let w: Tail = Tail { parent: map }
+        for i in 0..names.len() {
+            let key: u32 = e.t.add(yaml.Node { tag: yaml.TAG_STR, text: names[i] })
+            let value: u32 = e.csv_cell(r.fields[i], parse)?
+            e.link_pair(mut w, key, value)
+        }
+        e.link_item(mut rows, map)
     }
-    e.tame = true
-    for i in 0..names.len() { if e.text(names[i]).eq("<<") { e.tame = false } }
-    e.t.fresh = true
-    let list: u32 = e.t.add_holder(.Seq, yaml.TAG_SEQ, 0)
-    let bad: Option<Bad> = try { r.rows(src, names, list, mut e.t)?; .None } catch { Bad { msg } => .Some(Bad { msg }) }
-    for i in 0..r.odd.len() { e.odd_cell(r.odd[i], parse)? }
-    if bad is .Some(b) { fail b }
     .Some(list)
 }
 
 /// A cell is yaml if it can be.
-priv fn Eval.odd_cell(mut e: Eval, id: u32, parse: bool) fails { Unsupported } {
-    let b: Vec<u8> = e.value(id).to_vec()
-    let t: yaml.Tree = yaml.Tree.new()
-    let new: u32 = try { read_snippet(b, e.opts.header, mut t)? } catch {
-        Bad { .. } => return
+priv fn Eval.csv_cell(mut e: Eval, x: yaml.Text, parse: bool) -> u32 fails { Unsupported } {
+    if x.len == 0 { return e.t.add(yaml.Node { tag: yaml.TAG_NULL }) }
+    if is_word(e.text(x)) && !yaml.is_old_value(e.text(x)) { return e.t.add(yaml.Node { text: x }) }
+    if is_plain(e.text(x)) { return e.t.add(yaml.Node { tag: yaml.TAG_STR, text: x }) }
+    let b: Vec<u8> = e.text(x).to_vec()
+    let id: u32 = try { e.snippet(b)? } catch {
+        Bad { .. } => { return e.t.add(yaml.Node { tag: yaml.TAG_STR, text: x }) }
         _ => ?
     }
-    let scalar: bool = t.kind(new) is .Scalar
-    if !parse && !(scalar && t.bytes(b, t.text(new)).eq(b)) { return }
-    if !scalar { e.t.link(); e.tame = false }
-    new += e.import(t, b)?
-    if !scalar { new = e.copy_deep(new) }
-    e.t.move_node(new, id)
+    let scalar: bool = e.kind(id) is .Scalar
+    if !parse && !(scalar && e.value(id).eq(e.text(x))) { return e.t.add(yaml.Node { tag: yaml.TAG_STR, text: x }) }
+    if scalar { id } else { e.copy_deep(id) }
 }
 
-/// The tag of `b[from..to]` as yaml when that is easy to see, or `ODD`. `v` has it at its start.
-@inline
-@overflow(wrap)
-priv fn short_tag(b: [u8], from: u64, to: u64, v: simd<u8, 16>) -> u16 {
-    let all: u32 = (1u32 << (to - from).to_u32()) - 1
-    let c: u8 = b[from]
-    let digit: bool = c >= '0' && c <= '9'
-    if digit {
-        let rest: u32 = ((v < '0') | (v > '9')).bitmask() & all
-        if rest == 0 && (c != '0' || to - from == 1) { return yaml.TAG_INT }
-        if rest != 0 && rest & (rest - 1) == 0 && b[from + rest.trailing_zeros().to_u64()] == '.' { return yaml.TAG_FLOAT }
-    } else if (c | 0x20) < 'a' || (c | 0x20) > 'z' { return cell_tag(b, from, to) }
-    if cell_signs(v) & all != 0 || b[to - 1] == ' ' { return cell_tag(b, from, to) }
-    if to - from > 5 && !digit { yaml.TAG_STR } else { yaml.resolve(b[from..to]) }
-}
-
-/// What may be more than text in yaml.
-@inline(always)
-priv fn cell_signs(v: simd<u8, 16>) -> u32 { ((v < ' ') | (v > '~') | (v == ':') | (v == '#')).bitmask() }
-
-/// The same for a cell of any length.
-priv fn cell_tag(b: [u8], from: u64, to: u64) -> u16 {
-    let c: u8 = b[from]
-    let number: bool = to - from > 1 && (c == '-' || c == '+' || c == '.') && b[from + 1] >= '0' && b[from + 1] <= '9'
-    if !is_letter_or_digit(c) && c != '_' && c < 0x80 && !number || b[to - 1] == ' ' { return ODD }
-    let i: u64 = from
-    while i < to {
-        if i + 16 <= b.len {
-            let n: u32 = cell_signs(std.simd.u8x16.load(b, i))
-            i += if n == 0 { 16 } else { n.trailing_zeros().to_u64() }
-            if i >= to { break }
-            if n == 0 { continue }
-        }
+/// Words with single spaces and harmless signs between them: a string in yaml too.
+priv fn is_plain(b: [u8]) -> bool {
+    if !is_letter_or_digit(b[0]) || b[b.len - 1] == ' ' { return false }
+    for i in 0..b.len {
         let c: u8 = b[i]
-        if c >= 0x80 {
-            let n: u64 = json.char_len(b, i, to)
-            // these are line breaks or a byte order mark
-            if n == 0 || c == 0xef || c == 0xc2 && b[i + 1] == 0x85 || c == 0xe2 && b[i + 1] == 0x80 && b[i + 2] & 0xfe == 0xa8 { return ODD }
-            i += n
-            continue
-        }
-        if c < ' ' || c == 0x7f || c == ':' && (i + 1 == to || b[i + 1] == ' ') || c == '#' && b[i - 1] == ' ' { return ODD }
-        i += 1
+        if c < ' ' || c > '~' || c == ':' || c == '#' { return false }
     }
-    yaml.resolve(b[from..to])
+    std.bytes.find_byte(b, 0, b.len, ' ') < b.len
 }

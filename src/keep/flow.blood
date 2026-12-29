@@ -11,7 +11,7 @@ pub fn Keep.flow(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, new: u32) 
 
 pub fn Keep.flow_entries(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, new: u32) fails { NoWay } {
     if k.depth > DEEPEST || !(k.strip || k.same_notes(t, s, old, new)) { fail NoWay {} }
-    let items: Vec<Item> = k.items(t, s, old)?
+    let items: Vec<Item> = k.items(s, old)?
     let fresh: Vec<Fresh> = k.pair_up(t, s, items, new)?
     let kept: Vec<bool> = []
     for _ in 0..items.len() { kept.push(false) }
@@ -24,7 +24,7 @@ pub fn Keep.flow_entries(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, ne
     }
     if last < 0 { fail NoWay {} }
     // JSON stays JSON
-    let first: uq.yaml.Node = k.node(t, items[0].id())
+    let first: uq.yaml.Node = k.node(items[0].id())
     let quoted: bool = first.kind is .Scalar && first.style & uq.yaml.DOUBLE != 0
     drop_flow_items(mut k, s, items, kept)
     let i: u64 = 0
@@ -53,7 +53,7 @@ pub fn Keep.flow_entries(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, ne
 /// A copy of `id` with quotes around all text.
 priv fn quote(mut t: uq.yaml.Tree, s: [u8], id: u32, depth: u32) -> u32 fails { NoWay } {
     if depth > DEEPEST { fail NoWay {} }
-    let n: uq.yaml.Node = uq.yaml.Node { next: 0, ..t.node(id) }
+    let n: uq.yaml.Node = uq.yaml.Node { next: 0, ..t.nodes[id] }
     if n.kind is .Scalar && n.style & uq.yaml.QUOTED == 0 && real_tag(n, t.bytes(s, n.text)) == uq.yaml.TAG_STR { n.style |= uq.yaml.DOUBLE }
     let new: u32 = t.add(n)
     if !is_list(n) { return new }
@@ -61,9 +61,9 @@ priv fn quote(mut t: uq.yaml.Tree, s: [u8], id: u32, depth: u32) -> u32 fails { 
     let c: u32 = n.child
     while c != 0 {
         let copy: u32 = quote(mut t, s, c, depth + 1)?
-        if last == 0 { t.set_child(new, copy) } else { t.set_next(last, copy) }
+        if last == 0 { t.nodes[new].child = copy } else { t.nodes[last].next = copy }
         last = copy
-        c = t.next(c)
+        c = t.nodes[c].next
     }
     new
 }
@@ -139,7 +139,7 @@ priv fn insert_flow_items(mut k: Keep, s: [u8], items: Vec<Item>, after: Option<
 /// Puts another value in the place of one between brackets.
 pub fn Keep.replace_flow(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], x: Item, new: u32) fails { NoWay } {
     let out: std.bytes.Bytes = k.print_flow(mut t, s, Fresh { val: new })?
-    let a: uq.yaml.Node = k.node(t, x.val)
+    let a: uq.yaml.Node = k.node(x.val)
     if a.pos.to_u64() != k.end(x.val) {
         let text: uq.yaml.Text = k.put(out.view_of())
         k.replace(s, a.pos.to_u64(), k.end(x.val), text, VALUE)
