@@ -200,6 +200,8 @@ FILES = [
     ("l:\n- &x a\n- *x\n- *x\n", "del(.l[0])", "l:\n- &x a\n- *x\n"),
     ("a: &x 1\n---\nb: *x\n", ".c = 1", "a: &x 1\nc: 1\n---\nb: *x\nc: 1\n"),
     ("a: &x 1\n---\nb: *x\n---\nc: *x\n", "del(.a)", "{}\n---\nb: &x 1\n---\nc: *x\n"),
+    # each document stays one
+    ("a: 1\n---\nb: 1\n---\nc:   1\n", 'with_entries(select(.key != "b"))', "a: 1\n---\n{}\n---\nc: 1\n"),
 ]
 
 

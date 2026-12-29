@@ -143,8 +143,17 @@ priv fn compare(mut w: Work, r: Ctx) {
 }
 
 priv fn results(mut w: Work, roots: Vec<u32>, o: Opts) needs { World, Posix } fails { Bad, Unsupported } {
+    let doc: yaml.Origin = w.e.origin(roots[0])
+    let kind: yaml.Kind = w.e.kind(roots[0])
     let c: Ctx = w.e.list(Ctx {}, roots)
     let r: Ctx = run(mut w.e, c, w.exp)?
+    if w.mends && r.len == 1 && roots.len() == 1 {
+        // a new map in place of a document is that document, so it gets a `---` too
+        let id: u32 = w.e.pool[r.at]
+        if w.e.kind(id) == kind && w.e.home(id).line == 0 && w.e.t.nodes[id].parent == 0 && !w.e.origin(id).made {
+            w.e.set_origin(id, yaml.Origin { doc: doc.doc, file: doc.file, ..w.e.origin(id) })
+        }
+    }
     if w.mends { for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; w.e.mend(mut w.mend, id)? } }
     compare(mut w, r)
     if o.output != Format.Yaml {
