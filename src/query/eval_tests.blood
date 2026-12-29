@@ -196,3 +196,10 @@ test "constants count once for all files" {
         assert answer_all(".a[select(fi == 1) | .i]", one, "a: [3, 4]\ni: 1\n") == "2\n4\n"
     }
 }
+
+test "the line of an empty document" {
+    provide { Sealed } {
+        assert answer("line", "a: 1\n---") == "1\n3\n"
+        assert answer("line", "a: 1\n---\n") == "1\n3\n"
+    }
+}

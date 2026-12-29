@@ -216,6 +216,8 @@ priv fn Eval.spot(mut e: Eval, id: u32) -> Spot fails { Unsupported } {
         let mid: u64 = (lo + hi) / 2
         if e.lines[mid] <= pos { lo = mid } else { hi = mid }
     }
+    // behind the last line
+    if pos.to_u64() > e.src.len() { return Spot { line: o.line.to_i64() + lo.to_i64() + 1, col: 1 } }
     let col: i64 = 1
     let b: [u8] = e.src.view_range(e.lines[lo].to_u64(), pos.to_u64())
     for i in 0..b.len { if b[i] & 0xc0 != 0x80 { col += 1 } }
