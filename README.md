@@ -1,5 +1,7 @@
 <h1 align="center">uq</h1>
 
+<p align="center"><b>Changes one line, leaves the rest alone.</b></p>
+
 <p align="center">An extremely fast command line processor for YAML, JSON, XML, TOML and more, written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
 
 <p align="center">
