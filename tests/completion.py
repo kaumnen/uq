@@ -95,12 +95,16 @@ def in_terminal(t, name, bad, old=False):
 
 def compare(name, answers, bad):
     """for shells that say what they would offer"""
+    # Windows PowerShell 5 doesn't ask for words that start with a single dash
+    silent = lambda typed: name == "powershell" and re.fullmatch("-([^-].*)?", typed.split(" ")[-1])
     for (typed, want), got in zip(ONE, answers):
-        if want is None and name.startswith("p"):
+        if silent(typed) or (want is None and name.startswith("p")):
             continue  # PowerShell offers files by itself when there is nothing
         if got != ([want] if want else []):
             bad(name, typed, want, got)
     for (typed, some, none), got in zip(MANY, answers[len(ONE):]):
+        if silent(typed):
+            continue
         full = [f"{typed.split('=')[0]}={x}" if "=" in typed else x for x in some]
         if not set(got) >= set(full) or set(got) & set(none):
             bad(name, typed, some, got)

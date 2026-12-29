@@ -39,3 +39,5 @@ In the file that `$PROFILE` names:
 ```powershell
 uq completion powershell | Out-String | Invoke-Expression
 ```
+
+Windows PowerShell 5 completes nothing after a single dash like `-o`, but `--output-format` works. PowerShell 7 completes both.
