@@ -1,51 +1,51 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="174" viewBox="0 0 720 174" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14">
-<title>Time for 11 MB of YAML. read a value: uq 47 ms, jaq 146 ms, yq 348 ms, gojq 380 ms, dasel 415 ms; change a value: uq 81 ms, jaq 212 ms, yq 784 ms, dasel 993 ms, gojq 1.0 s; to JSON: uq 63 ms, jaq 208 ms, gojq 417 ms, dasel 598 ms, yq 795 ms</title>
+<title>Time for 11 MB of YAML. read a value: uq 24 ms, jaq 145 ms, yq 345 ms, gojq 379 ms, dasel 421 ms; change a value: uq 54 ms, jaq 208 ms, yq 749 ms, dasel 945 ms, gojq 1.0 s; to JSON: uq 31 ms, jaq 206 ms, gojq 415 ms, dasel 596 ms, yq 793 ms</title>
 <text x="52" y="16" fill="#9198a1">read a value</text>
 <text x="42" y="49" text-anchor="end" fill="#f0f6fc" font-weight="600">uq</text>
-<path d="M52 34h1.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-1.0z" fill="#338ced"/>
-<text x="65.0" y="49" fill="#f0f6fc" font-weight="600">47 ms</text>
+<path d="M52 34h-1.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h--1.5z" fill="#338ced"/>
+<text x="62.5" y="49" fill="#f0f6fc" font-weight="600">24 ms</text>
 <text x="42" y="79" text-anchor="end" fill="#f0f6fc">jaq</text>
-<path d="M52 64h11.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-11.5z" fill="#4b535d"/>
-<text x="75.5" y="79" fill="#9198a1">146 ms</text>
+<path d="M52 64h11.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-11.4z" fill="#4b535d"/>
+<text x="75.4" y="79" fill="#9198a1">145 ms</text>
 <text x="42" y="109" text-anchor="end" fill="#f0f6fc">yq</text>
-<path d="M52 94h32.9a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-32.9z" fill="#4b535d"/>
-<text x="96.9" y="109" fill="#9198a1">348 ms</text>
+<path d="M52 94h32.6a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-32.6z" fill="#4b535d"/>
+<text x="96.6" y="109" fill="#9198a1">345 ms</text>
 <text x="42" y="139" text-anchor="end" fill="#f0f6fc">gojq</text>
-<path d="M52 124h36.3a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-36.3z" fill="#4b535d"/>
-<text x="100.3" y="139" fill="#9198a1">380 ms</text>
+<path d="M52 124h36.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-36.2z" fill="#4b535d"/>
+<text x="100.2" y="139" fill="#9198a1">379 ms</text>
 <text x="42" y="169" text-anchor="end" fill="#f0f6fc">dasel</text>
-<path d="M52 154h40.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-40.0z" fill="#4b535d"/>
-<text x="104.0" y="169" fill="#9198a1">415 ms</text>
+<path d="M52 154h40.6a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-40.6z" fill="#4b535d"/>
+<text x="104.6" y="169" fill="#9198a1">421 ms</text>
 <text x="292" y="16" fill="#9198a1">change a value</text>
 <text x="282" y="49" text-anchor="end" fill="#f0f6fc" font-weight="600">uq</text>
-<path d="M292 34h4.6a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-4.6z" fill="#338ced"/>
-<text x="308.6" y="49" fill="#f0f6fc" font-weight="600">81 ms</text>
+<path d="M292 34h1.7a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-1.7z" fill="#338ced"/>
+<text x="305.7" y="49" fill="#f0f6fc" font-weight="600">54 ms</text>
 <text x="282" y="79" text-anchor="end" fill="#f0f6fc">jaq</text>
-<path d="M292 64h18.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-18.5z" fill="#4b535d"/>
-<text x="322.5" y="79" fill="#9198a1">212 ms</text>
+<path d="M292 64h18.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-18.0z" fill="#4b535d"/>
+<text x="322.0" y="79" fill="#9198a1">208 ms</text>
 <text x="282" y="109" text-anchor="end" fill="#f0f6fc">yq</text>
-<path d="M292 94h79.1a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-79.1z" fill="#4b535d"/>
-<text x="383.1" y="109" fill="#9198a1">784 ms</text>
+<path d="M292 94h75.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-75.4z" fill="#4b535d"/>
+<text x="379.4" y="109" fill="#9198a1">749 ms</text>
 <text x="282" y="139" text-anchor="end" fill="#f0f6fc">dasel</text>
-<path d="M292 124h101.3a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-101.3z" fill="#4b535d"/>
-<text x="405.3" y="139" fill="#9198a1">993 ms</text>
+<path d="M292 124h96.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-96.2z" fill="#4b535d"/>
+<text x="400.2" y="139" fill="#9198a1">945 ms</text>
 <text x="282" y="169" text-anchor="end" fill="#f0f6fc">gojq</text>
 <path d="M292 154h102.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-102.0z" fill="#4b535d"/>
 <text x="406.0" y="169" fill="#9198a1">1.0 s</text>
 <text x="532" y="16" fill="#9198a1">to JSON</text>
 <text x="522" y="49" text-anchor="end" fill="#f0f6fc" font-weight="600">uq</text>
-<path d="M532 34h2.7a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-2.7z" fill="#338ced"/>
-<text x="546.7" y="49" fill="#f0f6fc" font-weight="600">63 ms</text>
+<path d="M532 34h-0.7a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h--0.7z" fill="#338ced"/>
+<text x="543.3" y="49" fill="#f0f6fc" font-weight="600">31 ms</text>
 <text x="522" y="79" text-anchor="end" fill="#f0f6fc">jaq</text>
-<path d="M532 64h18.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-18.0z" fill="#4b535d"/>
-<text x="562.0" y="79" fill="#9198a1">208 ms</text>
+<path d="M532 64h17.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-17.8z" fill="#4b535d"/>
+<text x="561.8" y="79" fill="#9198a1">206 ms</text>
 <text x="522" y="109" text-anchor="end" fill="#f0f6fc">gojq</text>
-<path d="M532 94h40.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-40.2z" fill="#4b535d"/>
-<text x="584.2" y="109" fill="#9198a1">417 ms</text>
+<path d="M532 94h40.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-40.0z" fill="#4b535d"/>
+<text x="584.0" y="109" fill="#9198a1">415 ms</text>
 <text x="522" y="139" text-anchor="end" fill="#f0f6fc">dasel</text>
-<path d="M532 124h59.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-59.4z" fill="#4b535d"/>
-<text x="603.4" y="139" fill="#9198a1">598 ms</text>
+<path d="M532 124h59.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-59.2z" fill="#4b535d"/>
+<text x="603.2" y="139" fill="#9198a1">596 ms</text>
 <text x="522" y="169" text-anchor="end" fill="#f0f6fc">yq</text>
-<path d="M532 154h80.3a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-80.3z" fill="#4b535d"/>
-<text x="624.3" y="169" fill="#9198a1">795 ms</text>
+<path d="M532 154h80.1a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-80.1z" fill="#4b535d"/>
+<text x="624.1" y="169" fill="#9198a1">793 ms</text>
 </svg>
