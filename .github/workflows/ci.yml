@@ -52,6 +52,12 @@ jobs:
         run: |
           python3 tests/mcp.py ./uq
           python3 tests/mcp_client.py ./uq
+      - name: the website needs a build without uq mcp
+        run: |
+          git worktree add -q ../plain && cd ../plain
+          release/plain.sh
+          blood build uq.main -o uq
+          ./uq -n '1 + 1'
       - name: run the examples in the docs
         run: python3 tests/docs.py ./uq
       - name: check that -i changes only what it has to
@@ -96,9 +102,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/blood
       - name: build
-        run: |
-          release/plain.sh
-          blood build uq.main -o uq.exe
+        run: blood build uq.main -o uq.exe
       - name: unit tests
         run: blood test
       - name: compare uq with yq
@@ -118,6 +122,10 @@ jobs:
           python3 tests/fuzz_formats.py ./uq.exe 20 "$SEED"
       - name: press tab in both powershells
         run: python3 tests/completion.py ./uq.exe --all
+      - name: talk to uq mcp, by hand and with the official client
+        run: |
+          python3 tests/mcp.py ./uq.exe
+          python3 tests/mcp_client.py ./uq.exe
       - name: it needs nothing that is not in windows
         run: |
           "$PROGRAMFILES/LLVM/bin/llvm-readobj" --coff-imports uq.exe | tee needs.txt

@@ -43,7 +43,16 @@ test "the list of tools" {
 }
 
 test "what is below the root" {
-    assert is_below("/a/b", "/a/b/c") && is_below("/a/b", "/a/b") && is_below("/", "/x")
-    assert !is_below("/a/b", "/a/bc") && !is_below("/a/b", "/a")
+    assert below("/a/b", "/a/b/c") == .Some("c") && below("/a/b", "/a/b") == .Some("") && below("/", "/x/y") == .Some("x/y")
+    assert below("/a/b", "/a/bc") is .None && below("/a/b", "/a") is .None && below("", "/a") is .None
+    assert below("/a/b", "/A/b/c", true) is .None && below("/a/b", "/A/b/C", false) == .Some("C")
+    assert below("C:/", "c:/x", false) == .Some("x") && below("C:/a", "D:/a/x", false) is .None
     assert is_zone("/usr/share/zoneinfo/Europe/Belgrade") && !is_zone("/usr/share/zoneinfo/../../../etc/passwd") && !is_zone("/etc/passwd")
+}
+
+test "odd paths on windows" {
+    assert !is_odd("C:/a", "x/y.yaml") && !is_odd("C:/a", "C:/a/x.yaml") && !is_odd("C:/a", "/a/x.yaml") && !is_odd("C:/a", "..")
+    assert is_odd("C:/a", "//server/share/x.yaml") && is_odd("C:/a", "//./pipe/x") && is_odd("C:/a", "//?/C:/a/x.yaml")
+    assert is_odd("C:/a", "C:x.yaml") && is_odd("C:/a", "x.yaml:hidden") && is_odd("C:/a", "C:/a/x.yaml:hidden") && is_odd("C:/a", "::")
+    assert !is_odd("//server/share", "//server/share/x.yaml") && is_odd("//server/share", "//server/other/x.yaml")
 }

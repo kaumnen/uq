@@ -1,5 +1,5 @@
 #!/bin/sh
-# Takes `uq mcp` out of the source. Windows and WebAssembly have no fork, and no way to open a folder without following links.
+# Takes `uq mcp` out of the source, WebAssembly can't start processes.
 set -eu
 cd "$(dirname "$0")/.."
 rm -r src/mcp

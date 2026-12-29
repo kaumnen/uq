@@ -4,9 +4,13 @@ import json, os, random, re, subprocess, sys, tempfile, threading, time
 
 import keep
 
+if os.name == "nt":
+    import _winapi
+
 NEW, OLD = "2026-07-28", ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 META = {"io.modelcontextprotocol/protocolVersion": NEW, "io.modelcontextprotocol/clientCapabilities": {}}
 LIMIT = 30000
+WINDOWS = os.name == "nt"
 SECRET = "s3cr3t"
 APP = """# about the app
 name: shop # keep this
@@ -77,13 +81,19 @@ class Server:
 
 def put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(text)
 
 
 def get(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8", newline="") as f:
         return f.read()
+
+
+def link(to, path):
+    if WINDOWS:
+        to = to.replace("/", "\\")
+    os.symlink(to, path, target_is_directory=os.path.isdir(os.path.join(os.path.dirname(path), to)))
 
 
 def new_version(s):
@@ -180,6 +190,7 @@ def bad_messages(s):
 
 def tools(s, root):
     app = os.path.join(root, "app.yaml")
+    slashes = root.replace("\\", "/")
     for name, arguments, wanted in [
         ("query", dict(file="app.yaml", expression=".users[] | select(.age > 30) | .name"), "ana\n"),
         ("query", dict(file=app, expression=".image.tag"), "1.0\n"),
@@ -196,8 +207,10 @@ def tools(s, root):
         ("query", dict(text="a,b\n1,2\n", input_format="csv", expression=".[0]"), "a: 1\nb: 2\n"),
         ("query", dict(file="inside.yaml", expression=".b"), "2\n"),
         ("query", dict(file="app.yaml", expression='load("sub/data.json").a[0]'), "1\n"),
-        ("query", dict(file="app.yaml", expression=f'load("{root}/sub/data.json").a[0]'), "1\n"),
-        ("query", dict(text="a: 2026-01-15T10:00:00Z", expression='.a | tz("Europe/Belgrade")'), "2026-01-15T11:00:00+01:00\n"),
+        ("query", dict(file="app.yaml", expression=f'load("{slashes}/sub/data.json").a[0]'), "1\n"),
+        *([("query", dict(file=way, expression=".name"), "shop\n") for way in (app.upper(), app.lower(), f"{slashes}/app.yaml", "sub\\..\\app.yaml", app[2:])]
+          if WINDOWS else
+          [("query", dict(text="a: 2026-01-15T10:00:00Z", expression='.a | tz("Europe/Belgrade")'), "2026-01-15T11:00:00+01:00\n")]),
         ("convert", dict(file="sub/data.json", output_format="yaml"), "a:\n  - 1\n  - 2\n"),
         ("convert", dict(text="a,b\n1,2\n", input_format="csv", output_format="json"), '[\n  {\n    "a": 1,\n    "b": 2\n  }\n]\n'),
         ("convert", dict(text="a: {b: c d}", output_format="shell"), "a_b='c d'\n"),
@@ -247,10 +260,12 @@ def tools(s, root):
 def edits(s, root):
     app = os.path.join(root, "app.yaml")
     os.chmod(app, 0o640)
+    before = os.stat(app).st_ino
     failed, text = s.call("edit", file="app.yaml", expression='(.users[] | select(.name == "ana") | .age) = 32')
     check("edit gives the diff", not failed and "app.yaml changed" in text and "\n-    age: 31\n+    age: 32\n" in text and "@@ " in text, text)
     check("edit changes the file", get(app) == APP.replace("31", "32"), get(app))
-    check("edit keeps the mode", os.stat(app).st_mode & 0o777 == 0o640)
+    check("edit replaces the file in one step", os.stat(app).st_ino != before)
+    check("edit keeps the mode", WINDOWS or os.stat(app).st_mode & 0o777 == 0o640)
     check("the same edit again", s.call("edit", file="app.yaml", expression='(.users[] | select(.name == "ana") | .age) = 32') == (False, "nothing changed"))
     failed, text = s.call("edit", file="inside.yaml", expression=".b = 3")
     check("edit through a link that stays inside", not failed and get(os.path.join(root, "sub/real.yaml")) == "b: 3\n"
@@ -264,6 +279,10 @@ def edits(s, root):
     check("edit of a read-only file", failed and "read-only" in text and get(app) == APP.replace("31", "32"), text)
     os.chmod(app, 0o640)
     put(app, APP)
+    with open(app):
+        failed, text = s.call("edit", file="app.yaml", expression='.name = "open"')
+        check("edit of a file that is open somewhere else", not failed and get(app) == APP.replace("name: shop", "name: open"), text)
+    put(app, APP)
     check("no temporary files", not [f for _, _, files in os.walk(root) for f in files if "inplace" in f])
 
 
@@ -272,7 +291,7 @@ def same_as_inplace(s, root, binary):
     path, rnd = os.path.join(root, "keep.yaml"), random.Random(1)
     jobs = [(expr, keep.VALUES.encode()) for expr, _, _ in keep.EXAMPLES] + [(expr, text.encode()) for text, expr, _ in keep.FILES]
     known, results = len(jobs), {"same": 0, "refused": 0, "nothing changed": 0, "both fail": 0}
-    jobs += [keep.make(rnd, [keep.VALUES, *(f[0] for f in keep.FILES), *keep.DOCS])[:2] for _ in range(1000)]
+    jobs += [keep.make(rnd, [keep.VALUES, *(f[0] for f in keep.FILES), *keep.DOCS])[:2] for _ in range(300 if WINDOWS else 1000)]
     for i, (expr, text) in enumerate(jobs):
         with open(path, "wb") as f:
             f.write(text)
@@ -321,6 +340,13 @@ def escapes(s, root, outside):
     ways = [f"../{here}/secret.yaml", secret, f"sub/../../{here}/secret.yaml", f"/../..{secret}", "link.yaml", "folder/secret.yaml", f"up/{here}/secret.yaml",
             f"{root}/../{here}/secret.yaml", f"{root}/link.yaml", "broken", "folder/new.yaml", "loop", "/etc/passwd", "/etc/none", "/dev/stdin", "/dev/fd/0",
             "/dev/zero", "/proc/self/environ", "pipe", "~/x", f"file://{secret}", f"{secret}\0", "app.yaml\0.json", "..", ".", "/", " ", "//", root]
+    if WINDOWS:
+        drive, rest = secret[0], secret[2:]
+        ways += [secret.replace("\\", "/"), f"..\\{here}\\secret.yaml", rest, f"{drive}:{rest[1:]}", f"\\\\?\\{secret}", f"\\\\.\\{secret}", f"//?/{secret}",
+                 f"\\??\\{secret}", f"\\\\localhost\\{drive}$" + rest, f"//localhost/{drive}$" + rest, f"\\\\?\\UNC\\localhost\\{drive}$" + rest,
+                 f"\\\\?\\{root}\\app.yaml", "junction/secret.yaml", "junction\\secret.yaml", "app.yaml:x", "app.yaml::$DATA", "sub:x", f"{drive}:app.yaml", "C:", ":",
+                 "NUL", "CON", "CONIN$", "COM1", "sub\\NUL", "\\\\.\\NUL", "\\\\.\\pipe\\x", "C:\\Windows\\win.ini", "\\Windows\\win.ini", "%WINDIR%\\win.ini",
+                 ".\\junction\\..\\root2\\secret.yaml", "\\\\"]
     for way in ways:
         text = json.dumps(way)
         for name, arguments in [
@@ -334,7 +360,7 @@ def escapes(s, root, outside):
             ("edit", dict(file="app.yaml", expression=f".x = load_str({text})")),
         ]:
             failed, got = s.call(name, **arguments)
-            check(f"{name} {arguments} stays inside", failed and SECRET not in got and "daemon:" not in got, got)
+            check(f"{name} {arguments} stays inside", failed and SECRET not in got and "daemon:" not in got and "[fonts]" not in got, got)
     s_there, s_missing = (s.call("query", file=f"../{here}/{f}", expression=".")[1].replace(f, "") for f in ("secret.yaml", "none.yaml"))
     check("doesn't tell what is outside", s_there == s_missing, (s_there, s_missing))
     for expr in ["env(SECRET)", "strenv(SECRET)", '"$SECRET ${SECRET}" | envsubst', "$ENV", "$ENV.SECRET", "env.SECRET", 'system("echo $SECRET")',
@@ -363,14 +389,27 @@ def swapped(s, root, outside, folder):
         while not stop.is_set():
             n += 1
             made = os.path.join(base, f"made{n}")
-            if folder:
+            if folder and WINDOWS:
+                # everyone can make these, but they can't be replaced in one step
+                _winapi.CreateJunction(outside if n % 2 else os.path.join(base, "real"), made)
+                again(lambda: os.path.lexists(place) and os.rmdir(place))
+            elif folder:
                 os.symlink(outside if n % 2 else "real", made)
             elif n % 2:
                 os.symlink(secret, made)
             else:
                 put(made, "secret: 0\n")
-            os.replace(made, place)
+            again(lambda: os.replace(made, place))
             time.sleep(n % 7 / 2000)
+
+    def again(what):
+        """Windows can't do it while someone has it open"""
+        for _ in range(1000):
+            try:
+                return what()
+            except PermissionError:
+                time.sleep(0.001)
+        what()
 
     thread = threading.Thread(target=swap)
     thread.start()
@@ -400,8 +439,9 @@ def start(binary, root):
     code, out, err = run("--root", "none")
     check("--root that isn't there", code == 1 and out == b"" and "none is not a folder" in err, err)
     check("--root that is a file", run("--root", "app.yaml")[0] == 1)
-    code, out, err = run(cwd="/")
-    check("not all of the disk by accident", code == 1 and "--root" in err, err)
+    for folder in ["C:\\", "C:\\Windows", "C:\\Windows\\System32"] if WINDOWS else ["/"]:
+        code, out, err = run(cwd=folder)
+        check(f"not {folder} by accident", code == 1 and "--root" in err, err)
     code, out, err = run("--help")
     check("--help", code == 0 and b"--read-only" in out and err == "", out)
     last = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"_meta": META, "name": "query", "arguments": {"file": "real.yaml", "expression": ".b"}}})
@@ -411,6 +451,44 @@ def start(binary, root):
     check("--read-only has no edit", [t["name"] for t in s.ask("tools/list")["tools"]] == ["query", "convert", "outline"])
     check("--read-only refuses edit", s.ask("tools/call", name="edit", arguments={"file": "app.yaml", "expression": ".name = 1"})["code"] == -32602)
     check("--read-only changed nothing", get(os.path.join(root, "app.yaml")) == APP)
+    s.close()
+
+
+def other_disks(binary, root):
+    """a network folder and a drive letter for a folder, as the root"""
+    drive = next(f"{c}:" for c in "XYZWVU" if not os.path.exists(f"{c}:\\"))
+    subprocess.run(["subst", drive, root], check=True)
+    try:
+        for place in (f"\\\\localhost\\{root[0]}$" + root[2:], f"//localhost/{root[0]}$" + root[2:].replace("\\", "/"), f"{drive}\\", f"{drive}\\sub"):
+            s = Server(binary, root, "--root", place)
+            data = "sub/data.json" if not place.endswith("sub") else "data.json"
+            for file in (data, os.path.join(place, data), os.path.join(place, data).replace("\\", "/")):
+                before = get(os.path.join(root, "sub/data.json"))
+                got = s.call("query", file=file, expression=".a | length")
+                check(f"query {file} in {place}", got[0] is False and got[1].strip().isdigit(), got)
+                failed, text = s.call("edit", file=file, expression=".a += 1")
+                check(f"edit {file} in {place}", not failed and get(os.path.join(root, "sub/data.json")) != before, text)
+            for file in ("../root2/secret.yaml", "../../root2/secret.yaml", "link.yaml", "junction/secret.yaml", "\\\\localhost\\C$\\Windows\\win.ini"):
+                failed, text = s.call("query", file=file, expression=".")
+                check(f"{file} is not in {place}", failed and SECRET not in text and "[fonts]" not in text, text)
+            check(f"no temporary files in {place}", not [f for f in os.listdir(os.path.join(root, "sub")) if "inplace" in f])
+            s.close()
+    finally:
+        subprocess.run(["subst", drive, "/d"], check=True)
+
+
+def slow(s, root):
+    """something that takes too long, call it again to get the rest"""
+    put(os.path.join(root, "slow.yaml"), f"a: 1\nl: {list(range(3000))}\n")
+    each = ".l as $l | (.l[] as $a ireduce (0; . + ($l[] as $b ireduce (0; . + ($l[] as $c ireduce (0; . + $a * $b * $c))))))"
+    began = time.time()
+    yield s.write({"jsonrpc": "2.0", "id": "slow", "method": "tools/call", "params": {
+        "_meta": META, "name": "edit", "arguments": {"file": "slow.yaml", "expression": f".a = ({each})"}}})
+    r = s.read()
+    check("a slow call is stopped", r["id"] == "slow" and r["result"]["isError"] and "longer than 60 seconds" in r["result"]["content"][0]["text"], r)
+    check("not before a minute", time.time() - began > 59, time.time() - began)
+    check("a stopped call changes nothing", get(os.path.join(root, "slow.yaml")).startswith("a: 1\n"))
+    check("the server goes on", s.call("query", file="slow.yaml", expression=".a") == (False, "1\n"))
     s.close()
 
 
@@ -425,10 +503,15 @@ def main():
         for path, text in {"app.yaml": APP, "sub/real.yaml": "b: 2\n", "sub/data.json": '{"a": [1, 2]}', "sub/noext": '{"a": [1, 2]}', "main.tf": "a = 1\n",
                            "env.properties": "a = ${SECRET}\n"}.items():
             put(os.path.join(root, path), text)
-        for link, to in {"link.yaml": "../root2/secret.yaml", "folder": "../root2", "up": "..", "loop": "loop", "broken": "../root2/none.yaml",
+        for name, to in {"link.yaml": "../root2/secret.yaml", "folder": "../root2", "up": "..", "loop": "loop", "broken": "../root2/none.yaml",
                          "inside.yaml": "sub/real.yaml"}.items():
-            os.symlink(to, os.path.join(root, link))
-        os.mkfifo(os.path.join(root, "pipe"))
+            link(to, os.path.join(root, name))
+        if WINDOWS:
+            _winapi.CreateJunction(outside, os.path.join(root, "junction"))
+        else:
+            os.mkfifo(os.path.join(root, "pipe"))
+        late = slow(Server(binary, root), root)
+        next(late)
         start(binary, root)
         old_versions(binary, root)
         s = Server(binary, root)
@@ -441,6 +524,9 @@ def main():
         escapes(s, root, outside)
         raced = [swapped(s, root, outside, folder) for folder in (False, True)]
         s.close()
+        if WINDOWS:
+            other_disks(binary, root)
+        next(late, None)
     print(f"edit and -i: {like_inplace}")
     print(f"swapped links: {raced}")
     print(f"{count[0]} checks right, {count[1]} wrong")

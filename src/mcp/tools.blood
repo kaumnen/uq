@@ -87,7 +87,7 @@ priv struct Result {
 }
 
 priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
-    needs { uq.World, uq.Posix, Unix, std.os.Libc } fails { uq.Bad, uq.Unsupported } {
+    needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } fails { uq.Bad, uq.Unsupported } {
     let file: str = text_of(args, "file") ?? ""
     let text: Option<str> = text_of(args, "text")
     if (file == "") == (text is .None) { fail uq.Bad { msg: if tool == "edit" { "`file` is empty" } else { "either `file` or `text` is needed" } } }
@@ -148,46 +148,50 @@ priv fn cut(mut b: std.bytes.Bytes, limit: u64) -> bool {
 
 // A call runs in a process of its own. Whatever an expression does there, the server goes on.
 
-pub extern service Unix {
+pub shareable extern service Os {
     fn fork() -> i32 fails { std.os.Errno } = "fork";
     fn pipe(mut ends: std.sys.PipePair) -> i32 fails { std.os.Errno } = "pipe";
     fn dup2(from: i32, to: i32) -> i32 fails { std.os.Errno } = "dup2";
     fn waitpid(pid: i32, mut status: std.sys.SpawnStatus, options: i32) -> i32 fails { std.os.Errno } = "waitpid";
     fn alarm(seconds: u32) -> u32 = "alarm";
     fn fchdir(fd: i32) -> i32 fails { std.os.Errno } = "fchdir";
+    fn openat(dir: i32, name: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "openat";
+    // only on Windows
+    fn final_path(file: u64, @ptr mut path: [u16], len: u32, flags: u32) -> u32 = "GetFinalPathNameByHandleW";
+    fn reopen(file: u64, access: u32, share: u32, flags: u32) -> u64 = "ReOpenFile";
+    fn close(file: u64) -> i32 = "CloseHandle";
+    fn set_info(file: u64, mut status: NtStatus, @ptr info: [u64], len: u32, kind: u32) -> u32 = "NtSetInformationFile";
 }
 
 /// Puts the fields of the result in `out`.
 priv fn call(s: Server, tool: std.json.Value, args: std.json.Value, mut out: std.bytes.Bytes)
-    needs { uq.World, uq.Posix, Unix, std.sys.Stdio, std.os.Libc } {
-    let why: str = try { ask_child(s, tool, args, mut out)? } catch {
+    needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } {
+    let from: u64 = out.len()
+    let why: str = try {
+        if std.os.target() is .Windows { ask_process(s, tool, args, mut out)? } else { ask_child(s, tool, args, mut out)? }
+    } catch {
         std.os.Errno { code } => "uq can't start a process: ${std.os.Errno { code }.message()}"
+        std.sys.IoError { kind, .. } => "uq can't start a process: ${kind.message()}"
     }
-    if why != "" { put_result(mut out, why, "", true) }
+    if why != "" { out.truncate(from); put_result(mut out, why, "", true) }
 }
+
+priv const TOO_LONG: str = "stopped, this took longer than $SECONDS seconds"
+priv const CRASHED: str = "uq crashed, maybe the expression or the data is nested too deep"
 
 /// Gives back what went wrong.
 priv fn ask_child(s: Server, tool: std.json.Value, args: std.json.Value, mut out: std.bytes.Bytes) -> str
-    needs { uq.World, uq.Posix, Unix, std.sys.Stdio, std.os.Libc } fails { std.os.Errno } {
+    needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } fails { std.os.Errno } {
     let ends: std.sys.PipePair = std.sys.PipePair { read: 0, write: 0 }
-    Unix.pipe(mut ends)?
+    Os.pipe(mut ends)?
     let input: std.os.Fd = std.os.from_raw(ends.read)
     let output: std.os.Fd = std.os.from_raw(ends.write)
-    let pid: i32 = Unix.fork() catch { e => { std.os.close_quiet(move input); std.os.close_quiet(move output); fail e } }
+    let pid: i32 = Os.fork() catch { e => { std.os.close_quiet(move input); std.os.close_quiet(move output); fail e } }
     if pid == 0 {
         // stdout belongs to the server
-        if (Unix.dup2(ends.write, 1) ?? -1) < 0 { std.sys.Process.exit(1) }
-        let _: u32 = Unix.alarm(SECONDS)
-        let b: std.bytes.Bytes = std.bytes.Bytes.new()
-        try {
-            check(tool, args)?
-            let r: Result = perform(s, text_of(tool, "name") ?? "", args)?
-            put_result(mut b, r.text.view_of(), r.note, false)
-        } catch {
-            uq.Bad { msg } => put_error(mut b, explain(msg))
-            uq.Unsupported { what } => put_error(mut b, "uq does not support $what yet")
-        }
-        std.sys.Stdio.write_out(b.view_of()) ?? ()
+        if (Os.dup2(ends.write, 1) ?? -1) < 0 { std.sys.Process.exit(1) }
+        let _: u32 = Os.alarm(SECONDS)
+        std.sys.Stdio.write_out(work(s, tool, args).view_of()) ?? ()
         std.sys.Process.exit(0)
     }
     std.os.close_quiet(move output)
@@ -195,11 +199,23 @@ priv fn ask_child(s: Server, tool: std.json.Value, args: std.json.Value, mut out
     while (out.read_from_fd(input, 4096) ?? 0) > 0 {}
     std.os.close_quiet(move input)
     let status: std.sys.SpawnStatus = std.sys.SpawnStatus { value: 0 }
-    let _: i32 = Unix.waitpid(pid, mut status, 0)?
-    if status.value == 0 && out.len() > from { return "" }
-    out.truncate(from)
-    if status.value & 0x7f == 14 { return "stopped, this took longer than $SECONDS seconds" }
-    "uq crashed, maybe the expression or the data is nested too deep"
+    let _: i32 = Os.waitpid(pid, mut status, 0)?
+    if status.value == 0 && out.len() > from { "" } else if status.value & 0x7f == 14 { TOO_LONG } else { CRASHED }
+}
+
+/// What the process of a call does, gives back the fields of the result.
+priv fn work(s: Server, tool: std.json.Value, args: std.json.Value) -> std.bytes.Bytes
+    needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    try {
+        check(tool, args)?
+        let r: Result = perform(s, text_of(tool, "name") ?? "", args)?
+        put_result(mut b, r.text.view_of(), r.note, false)
+    } catch {
+        uq.Bad { msg } => put_error(mut b, explain(msg))
+        uq.Unsupported { what } => put_error(mut b, "uq does not support $what yet")
+    }
+    b
 }
 
 /// What the command line says doesn't always fit here.

@@ -11,21 +11,49 @@ pub struct Found {
 
 priv fn outside(root: str, path: str) -> uq.Bad { uq.Bad { msg: "$path is outside of $root, tools can only use files below it" } }
 
-priv fn is_below(root: str, real: str) -> bool { root == "/" || real == root || real.starts_with("$root/") }
+/// `real` seen from `root`, nothing when it isn't below it. Capital letters make no difference on Windows, unless it is `exact`.
+priv fn below(root: str, real: str, exact: bool = is_exact()) -> Option<str> {
+    let a: [u8] = root
+    let b: [u8] = real
+    if a.len == 0 || b.len < a.len { return .None }
+    for i in 0..a.len {
+        let same: bool = a[i] == b[i] || (uq.is_slash(a[i]) && uq.is_slash(b[i])) || (!exact && lower(a[i]) == lower(b[i]))
+        if !same { return .None }
+    }
+    if a.len == b.len { return .Some("") }
+    // `/` and `C:\` end with one
+    if uq.is_slash(a[a.len - 1]) { return .Some(part(b, a.len, b.len)) }
+    if uq.is_slash(b[a.len]) { .Some(part(b, a.len + 1, b.len)) } else { .None }
+}
+
+priv fn is_exact() -> bool { !std.os.windows() }
+
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// Windows paths that aren't even looked at: other computers and devices like `\\server\share` and `\\.\pipe\x`,
+/// `C:x` and `x.yaml:hidden`. Looking for a file on another computer already sends it the name of the user.
+priv fn is_odd(root: str, path: str) -> bool {
+    let b: [u8] = path
+    let has_drive: bool = b.len > 2 && b[1] == ':' && uq.is_slash(b[2])
+    for i in 0..b.len { if b[i] == ':' && !(i == 1 && has_drive) { return true } }
+    b.len > 1 && uq.is_slash(b[0]) && uq.is_slash(b[1]) && below(root, path) is .None
+}
 
 /// Where `path` really is, seen from the root.
 priv fn locate(root: str, path: str) -> str needs { std.sys.Fs } fails { uq.Bad } {
-    let full: str = if path.starts_with("/") { path.clone() } else { "$root/$path" }
+    if std.os.windows() && is_odd(root, path) { fail outside(root, path) }
+    let from_top: bool = path.len() > 0 && uq.is_slash(path.byte(0)) || std.path.is_abs_in(std.path.host_flavor(), path)
+    let full: str = if from_top { path.clone() } else { "$root/$path" }
     let real: str = try { std.sys.Fs.resolve(full)? } catch {
         std.sys.IoError { kind, .. } => {
             // about places outside it only says that they are outside
-            if !is_below(root, nearest(full)) { fail outside(root, path) }
+            if below(root, nearest(full)) is .None { fail outside(root, path) }
             fail uq.Bad { msg: "open $path: ${kind.message()}" }
         }
     }
-    if !is_below(root, real) { fail outside(root, path) }
-    if real == root { fail uq.Bad { msg: "$path is a folder" } }
-    part(real, if root == "/" { 1 } else { root.len() + 1 }, real.len())
+    let .Some(place) = below(root, real) else { fail outside(root, path) }
+    if place == "" { fail uq.Bad { msg: "$path is a folder" } }
+    if std.os.windows() { place.replace("\\", "/") } else { place }
 }
 
 /// The last folder on the way to `path` that can be resolved.
@@ -42,16 +70,22 @@ priv fn nearest(path: str) -> str needs { std.sys.Fs } {
 priv fn part(b: [u8], from: u64, to: u64) -> str { std.text.from_utf8_lossy(b[from..to]) }
 
 /// Opens the folder of a file. `place` has no links, one that shows up on the way now is an error.
-priv fn open_folder(root: str, place: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
-    let names: Vec<str> = place.split("/")
-    let dir: std.os.DirFd = std.os.DirFd.open_dir(root)?
-    for i in 0..names.len() - 1 {
-        let next: std.os.DirFd = try { dir.open_dir_at_nofollow(names[i])? } catch {
-            e => { dir.close_quiet(); fail e }
+priv fn open_folder(root: str, place: str) -> std.os.DirFd needs { std.os.Libc, Os } fails { std.os.Errno } {
+    let all: Vec<str> = place.split("/")
+    let names: Vec<str> = all.slice(0, all.len() - 1)
+    if std.os.target() is .Windows {
+        let way: str = std.text.join(names, "/")
+        let dir: std.os.DirFd = std.os.DirFd.open_dir("$root/$way")?
+        if (seen_from(root, dir.borrow()) ?? "/") != way { dir.close_quiet(); fail std.os.Errno { code: std.os.ELOOP } }
+        dir
+    } else {
+        let dir: std.os.DirFd = std.os.DirFd.open_dir(root)?
+        for name in names {
+            let next: i32 = open_at(dir, name, std.os.o_directory() | std.os.o_nofollow()) catch { e => { dir.close_quiet(); fail e } }
+            std.mem.replace(mut dir, std.os.DirFd.from_raw(next)).close_quiet()
         }
-        std.mem.replace(mut dir, move next).close_quiet()
+        dir
     }
-    dir
 }
 
 priv fn name_of(place: str) -> str {
@@ -59,14 +93,34 @@ priv fn name_of(place: str) -> str {
     names[names.len() - 1].clone()
 }
 
-priv fn read_below(root: str, path: str) -> Found needs { std.sys.Fs, std.os.Libc } fails { uq.Bad } {
-    let place: str = locate(root, path)?
-    try {
+priv fn open_file(root: str, place: str) -> std.os.Fd needs { std.os.Libc, Os } fails { std.os.Errno } {
+    // doesn't wait for the other end of a pipe
+    let flags: i32 = std.sys.open_flags(.ReadNonBlockNoFollow)
+    if std.os.target() is .Windows { std.os.open("$root/$place", flags, 0)? } else {
         let dir: std.os.DirFd = open_folder(root, place)?
         defer dir.close_quiet()
-        // doesn't wait for the other end of a pipe
-        let fd: std.os.Fd = dir.open_at_bytes(name_of(place), std.sys.open_flags(.ReadNonBlockNoFollow), 0)?
+        std.os.from_raw(open_at(dir, name_of(place), flags)?)
+    }
+}
+
+/// The one of `DirFd` can't be used in a layer on Windows, https://github.com/anomalyco/blood/issues/2383
+priv fn open_at(dir: std.os.DirFd, name: str, flags: i32) -> i32 needs { Os } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let path: std.ffi.CStr = std.ffi.CStr.from_str(name) catch { _ => fail std.os.Errno { code: std.os.EINVAL } }
+        Os.openat(dir.raw_fd(), path, flags | std.os.O_CLOEXEC, 0)?
+    }
+}
+
+priv fn read_below(root: str, path: str) -> Found needs { std.sys.Fs, std.os.Libc, Os } fails { uq.Bad } {
+    let place: str = locate(root, path)?
+    try {
+        let fd: std.os.Fd = open_file(root, place)?
         defer std.os.close_quiet(move fd)
+        if std.os.target() is .Windows {
+            // the way there could have changed, so the open file has to tell where it is
+            place = seen_from(root, fd.borrow())?
+            if place == "" { fail outside(root, path) }
+        }
         let id: std.sys.CStat = fd.fstat()?
         if std.sys.stat_mode(id) & 0o170000 != 0o100000 { fail uq.Bad { msg: "$path is not a file" } }
         let data: std.bytes.Bytes = std.bytes.Bytes.with_capacity(std.sys.stat_size(id).to_u64() + 1)
@@ -84,7 +138,7 @@ priv fn is_zone(path: str) -> bool {
 }
 
 /// What expressions get in place of the file system: `load` reads below the root, all else goes to `Fs.Empty` and fails.
-pub layer Jail(move root: str): std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
+pub layer Jail(move root: str): std.sys.Fs needs { std.sys.Fs, std.os.Libc, Os } {
     fn read_into_os(path: std.path.OsPath, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
         let name: str = path.display_safe()
         provide { std.sys.SystemFs } {
@@ -104,7 +158,7 @@ pub layer Jail(move root: str): std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
 }
 
 /// Writes a file that was read with `read_below`. Goes to its folder first, so nothing that happens to the way there matters.
-priv fn write_below(root: str, found: Found, data: [u8]) needs { uq.World, uq.Posix, Unix, std.os.Libc } fails { uq.Bad } {
+priv fn write_below(root: str, found: Found, data: [u8]) needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } fails { uq.Bad } {
     try {
         let dir: std.os.DirFd = open_folder(root, found.place)?
         defer dir.close_quiet()
@@ -112,10 +166,15 @@ priv fn write_below(root: str, found: Found, data: [u8]) needs { uq.World, uq.Po
         // also when a link took its place
         let now: std.sys.CStat = dir.fstatat_bytes(name, std.os.AT_SYMLINK_NOFOLLOW)?
         if !same_file(now, found.id) { fail uq.Bad { msg: "${found.place} was changed by someone else, nothing was written" } }
-        // too late to stop
-        let _: u32 = Unix.alarm(0)
-        let _: i32 = Unix.fchdir(dir.raw_fd())?
-        uq.save(name, data)?
+        if std.os.target() is .Windows {
+            wait_for_go()?
+            save_at(dir, name, now, data)?
+        } else {
+            // too late to stop
+            let _: u32 = Os.alarm(0)
+            let _: i32 = Os.fchdir(dir.raw_fd())?
+            uq.save(name, data)?
+        }
     } catch {
         std.os.Errno { code } => fail uq.Bad { msg: "write ${found.place}: ${std.os.Errno { code }.message()}" }
         _ => ?

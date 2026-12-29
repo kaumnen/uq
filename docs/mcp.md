@@ -19,6 +19,8 @@ Any client that can start a server with a command works. Most have a file for th
 }
 ```
 
+On Windows write the path with `/`, like `C:/path/to/project`.
+
 Others have a command, for example Claude Code. Run it in your project:
 
 ```
@@ -43,12 +45,11 @@ All of them also have `input_format` for files with a name that doesn't tell the
 
 ## Limits
 
-- Files have to be below the root folder. This is also true for `load` and for links.
+- Files have to be below the root folder. This is also true for `load` and for links. On Windows paths like `\\server\share` only work when the root folder is there.
 - Expressions can't read environment variables or start programs.
 - `edit` refuses an expression that would leave only a part of the file, like `.a` in place of `.a = 1`. It also can't take whole documents out of a file.
 - Results are cut after 30,000 bytes. The agent is told how to ask for less.
 - A call is stopped after 60 seconds.
-- Windows has no `uq mcp` yet.
 
 ## Try it by hand
 

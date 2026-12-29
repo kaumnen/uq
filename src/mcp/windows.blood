@@ -1,0 +1,130 @@
+/// What works in another way on Windows. There is no `fork`, so a call starts uq once more, and no `fchdir`.
+namespace uq.mcp
+
+/// `uq mcp __call ROOT TOOL` does one call. Its arguments come as a line of JSON, the fields of the result go back.
+priv const CALL: str = "__call"
+/// The process asks for it with an empty line before it writes a file. From then on it isn't stopped any more.
+priv const GO: str = "go"
+
+/// Gives back what went wrong.
+priv fn ask_process(s: Server, tool: std.json.Value, args: std.json.Value, mut out: std.bytes.Bytes) -> str
+    needs { uq.World } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command(std.sys.Process.self_path()?)
+    cmd.args = ["mcp", CALL, s.root.clone(), text_of(tool, "name") ?? ""]
+    let child: std.sys.IoChild = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let from: u64 = out.len()
+    let in_time: bool = try { listen(mut child, args, mut out)? } catch {
+        // it is gone
+        std.sys.IoError { .. } => { child.abort(); return CRASHED }
+    }
+    if !in_time { child.abort(); return TOO_LONG }
+    let exit: std.sys.Exit = child.close_exit() ?? std.sys.Exit.Unknown
+    if exit == (std.sys.Exit.Code { code: 0 }) && out.len() > from { "" } else { CRASHED }
+}
+
+/// Gives a call its arguments and collects the result, false when it takes too long.
+priv fn listen(mut child: std.sys.IoChild, args: std.json.Value, mut out: std.bytes.Bytes) -> bool
+    needs { std.sys.Clock } fails { std.sys.IoError } {
+    let end: u64 = std.sys.Clock.now() + SECONDS.to_u64() * 1_000_000_000
+    let from: u64 = out.len()
+    child.write_all("${args.encode()}\n")?
+    let writes: bool = false
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        if !writes && now >= end { return false }
+        let n: u64 = if writes { child.read_stdout_some(mut out)? } else {
+            try { child.read_stdout_within(mut out, end - now)? } catch {
+                std.sys.IoError { kind, path } => if kind == std.sys.IoKind.TimedOut { return false } else { fail std.sys.io(kind, path) }
+            }
+        }
+        if n == 0 { return true }
+        if !writes && out.byte(from) == '\n' {
+            writes = true
+            out.truncate(from)
+            child.write_all("$GO\n")?
+        }
+    }
+}
+
+/// The other side of `ask_process`.
+priv fn answer_server(root: str, name: str) needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } fails { uq.Bad, std.sys.IoError } {
+    let .Some(tool) = find_tool(name, false) else { fail uq.Bad { msg: "there is no tool $name" } }
+    let args: std.json.Value = std.json.Value.parse_bytes(read_line()) catch { _ => fail uq.Bad { msg: "this is not JSON" } }
+    std.sys.Stdio.write_out(work(Server { root: root.clone() }, tool, args).view_of())?
+}
+
+/// Empty when there is none.
+priv fn read_line() -> Vec<u8> needs { std.sys.Stdio } {
+    let input: std.io.StdinLineReader = std.io.StdinLineReader.new(std.io.Options.bounded(1 << 31))
+    (input.next_line_bytes() ?? .None) ?? Vec.new<u8>()
+}
+
+priv fn wait_for_go() needs { std.sys.Stdio } fails { uq.Bad } {
+    std.sys.Stdio.write_out("\n") ?? ()
+    if std.text.from_utf8_lossy(read_line()) != GO { fail uq.Bad { msg: "the server is gone, nothing was written" } }
+}
+
+/// Where an open file or folder really is, starts with `\\?\`. Empty when it has no place on a disk.
+priv fn real_path(file: std.os.BorrowedFd) -> str needs { Os } {
+    let .Some(handle) = std.os.with_win32_handle(file, |h: u64| -> u64 { h }) else { return "" }
+    let path: Vec<u16> = Vec.filled<u16>(32768, 0)
+    let n: u32 = Os.final_path(handle, mut path, 32768, 0)
+    if n == 0 || n >= 32768 { return "" }
+    path.truncate(n.to_u64())
+    std.sys.utf16_to_utf8(path) ?? ""
+}
+
+/// Where an open file or folder is below the root, empty when it isn't there.
+priv fn seen_from(root: str, file: std.os.BorrowedFd) -> str needs { std.os.Libc, Os } fails { std.os.Errno } {
+    let dir: std.os.DirFd = std.os.DirFd.open_dir(root)?
+    defer dir.close_quiet()
+    (below(real_path(dir.borrow()), real_path(file), true) ?? "").replace("\\", "/")
+}
+
+/// Does what `uq.save` does, in an open folder.
+priv fn save_at(dir: std.os.DirFd, name: str, now: std.sys.CStat, data: [u8]) needs { std.sys.Random, Os, std.os.Libc } fails { uq.Bad, std.os.Errno } {
+    if std.sys.stat_mode(now) & 0o222 == 0 { fail uq.Bad { msg: "$name is read-only" } }
+    let temp: str = ".uq-inplace-${uq.random_below(1 << 62)?}"
+    let named: bool = try {
+        let fd: std.os.Fd = dir.open_at_bytes(temp, std.sys.open_flags(.CreateNew), 0o600)?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd, data)?
+        rename_open(fd.borrow(), name)
+    } catch { e => { dir.unlink_at(temp, 0) ?? (); fail e } }
+    if named { return }
+    // another program has it open
+    dir.unlink_at(temp, 0) ?? ()
+    let fd: std.os.Fd = dir.open_at_bytes(name, std.os.O_WRONLY | std.os.O_TRUNC | std.os.o_nofollow(), 0)?
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, data)?
+}
+
+@repr(C) @derive(Copy)
+pub struct NtStatus { code: u64, info: u64 }
+
+/// Gives an open file another name in its folder, a file with that name is replaced.
+priv fn rename_open(file: std.os.BorrowedFd, name: str) -> bool needs { Os } {
+    let .Some(handle) = std.os.with_win32_handle(file, |h: u64| -> u64 { h }) else { return false }
+    let .Some(units) = std.sys.win_nt_rel_wide(name) else { return false }
+    // DELETE and SYNCHRONIZE, shared with everyone
+    let own: u64 = Os.reopen(handle, 0x110000, 7, 0)
+    if own == 0 || own == std.os.WIN_INVALID_HANDLE { return false }
+    // FILE_RENAME_INFORMATION: flags, no other folder, the length of the name, then the name from byte 20 on
+    let info: Vec<u64> = Vec.filled<u64>(3 + units.len() / 4 + 1, 0)
+    info[2] = units.len() * 2
+    for i in 0..units.len() {
+        let at: u64 = 20 + i * 2
+        info[at / 8] = info[at / 8] | units[i].to_u64() << (at % 8 * 8)
+    }
+    let size: u32 = (info.len() * 8).to_u32()
+    let status: NtStatus = NtStatus { code: 0, info: 0 }
+    // FileRenameInformationEx: replace it, also when it is open. Not every disk can do that, FileRenameInformation is older
+    info[0] = 3
+    let failed: bool = Os.set_info(own, mut status, info, size, 65) >= 0x80000000
+    if failed {
+        info[0] = 1
+        failed = Os.set_info(own, mut status, info, size, 10) >= 0x80000000
+    }
+    let _: i32 = Os.close(own)
+    !failed
+}

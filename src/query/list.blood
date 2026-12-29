@@ -63,7 +63,7 @@ priv fn run_list(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad
     e.list(c, out)
 }
 
-priv fn random_below(n: u64) -> u64 needs { std.sys.Random } fails { Bad } {
+pub fn random_below(n: u64) -> u64 needs { std.sys.Random } fails { Bad } {
     let b: Vec<u8> = std.sys.Random.bytes(8) catch { _ => fail Bad { msg: "no random numbers" } }
     let x: u64 = 0
     for i in 0..b.len() { x = x << 8 | b[i].to_u64() }

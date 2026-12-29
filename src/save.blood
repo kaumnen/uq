@@ -81,4 +81,4 @@ priv fn folder(path: str) -> str {
 }
 
 /// Windows has two of them.
-priv fn is_slash(c: u8) -> bool { std.path.is_sep_in(std.path.host_flavor(), c) }
+pub fn is_slash(c: u8) -> bool { std.path.is_sep_in(std.path.host_flavor(), c) }

@@ -140,7 +140,7 @@ docker run --rm -v "$PWD:/workdir" ghcr.io/kaumnen/uq '.services.web.image' comp
 - some parts of jq's language
 - Lua files with code in them
 - UTF-16
-- `uq mcp` and time zone names like `Europe/Oslo` on Windows
+- time zone names like `Europe/Oslo` on Windows
 - Intel Macs
 
 uq stops with exit code 3 when it can't do something. Found a bug? Please [open an issue](https://github.com/kaumnen/uq/issues).

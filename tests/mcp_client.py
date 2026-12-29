@@ -8,7 +8,7 @@ MCP = "2.4.1"
 def python_mcp():
     import fetch
     venv = os.path.join(fetch.CACHE, f"mcp-{MCP}")
-    path = os.path.join(venv, "bin", "python")
+    path = os.path.join(venv, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv, "bin", "python")
     if not os.path.exists(os.path.join(venv, "done")):
         subprocess.run([sys.executable, "-m", "venv", "--clear", venv], check=True)
         subprocess.run([path, "-m", "pip", "install", "-q", "--disable-pip-version-check", f"mcp=={MCP}"], check=True)

@@ -30,7 +30,7 @@ pub struct Server {
 }
 
 /// The arguments after `uq mcp`.
-priv fn options(args: Vec<str>) -> Option<Server> needs { std.sys.Fs } fails { uq.Bad } {
+priv fn options(args: Vec<str>) -> Option<Server> needs { std.sys.Fs, std.sys.Env } fails { uq.Bad } {
     let root: str = ""
     let read_only: bool = false
     let i: u64 = 0
@@ -47,11 +47,18 @@ priv fn options(args: Vec<str>) -> Option<Server> needs { std.sys.Fs } fails { u
     let is_folder: bool = real != "" && try { std.sys.Fs.stat(real)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
     if !is_folder { fail uq.Bad { msg: "$root is not a folder" } }
     // some clients start servers there
-    if root == "" && real == "/" { fail uq.Bad { msg: "uq mcp was started in /, choose a folder with --root" } }
+    if root == "" && is_nowhere(real) { fail uq.Bad { msg: "uq mcp was started in $real, choose a folder with --root" } }
     .Some(Server { root: real, read_only })
 }
 
-pub fn serve(args: Vec<str>) needs { uq.World, uq.Posix, Unix, std.sys.Stdio, std.os.Libc } fails { uq.Bad, std.sys.IoError } {
+/// The top of a disk, or a folder of Windows.
+priv fn is_nowhere(folder: str) -> bool needs { std.sys.Env } {
+    if !std.os.windows() { return folder == "/" }
+    folder.len() <= 3 || below(std.sys.Env.var("SystemRoot") ?? "", folder) is .Some(_)
+}
+
+pub fn serve(args: Vec<str>) needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } fails { uq.Bad, std.sys.IoError } {
+    if std.os.target() is .Windows && args.len() == 3 && args[0] == CALL { return answer_server(args[1], args[2])? }
     let .Some(s) = options(args)? else { std.sys.Stdio.write_out(HELP)?; return }
     if std.sys.Stdio.is_tty(0) { std.sys.Stdio.eprintln("waiting for messages of an MCP client, see uq mcp --help") }
     let input: std.io.StdinLineReader = std.io.StdinLineReader.new(std.io.Options.bounded(1 << 31))
@@ -69,7 +76,7 @@ pub fn serve(args: Vec<str>) needs { uq.World, uq.Posix, Unix, std.sys.Stdio, st
 }
 
 /// Puts the answer to one line in `out`, notifications get none.
-priv fn receive(mut s: Server, line: [u8], mut out: std.bytes.Bytes) needs { uq.World, uq.Posix, Unix, std.sys.Stdio, std.os.Libc } {
+priv fn receive(mut s: Server, line: [u8], mut out: std.bytes.Bytes) needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } {
     if uq.trim(line).len == 0 { return }
     let m: std.json.Value = std.json.Value.parse_bytes(line) catch {
         std.json.Bad { .. } => { fault(mut out, "", PARSE_ERROR, "this is not JSON"); out.push_byte('\n'); return }
@@ -98,7 +105,7 @@ priv struct Ask {
     priv is_new: bool
 }
 
-priv fn answer(mut s: Server, m: std.json.Value, mut out: std.bytes.Bytes) needs { uq.World, uq.Posix, Unix, std.sys.Stdio, std.os.Libc } {
+priv fn answer(mut s: Server, m: std.json.Value, mut out: std.bytes.Bytes) needs { uq.World, uq.Posix, Os, std.sys.Stdio, std.os.Libc } {
     let id: str = ""
     if m.get_view("id") is .Some(v) && (v.is_str() || v.is_number()) { id = v.encode() }
     let method: str = text_of(m, "method") ?? ""
