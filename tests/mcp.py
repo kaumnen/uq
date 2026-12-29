@@ -2,7 +2,7 @@
 """Talk to `uq mcp` with raw messages, also bad ones, and try to get out of its folder: mcp.py BINARY"""
 import json, os, random, re, subprocess, sys, tempfile, threading, time
 
-import keep
+import keep, keep_hcl, keep_ini, keep_json, keep_toml, nested
 
 if os.name == "nt":
     import _winapi
@@ -308,6 +308,29 @@ def same_as_inplace(s, root, binary):
     return results
 
 
+def other_formats(s, root, binary):
+    """The same for the examples of all other formats, and files with nothing but comments"""
+    results = {}
+    lists = {"toml": keep_toml, "ini": keep_ini, "hcl": keep_hcl, "json": keep_json, "jsonc": keep_json}
+    jobs = [(name, expr, text) for name, m in lists.items() for text, expr in [(m.MAIN, e[0]) for e in m.EXAMPLES] + [f[:2] for f in m.FILES]]
+    jobs += [("nt", e[0], nested.FILE) for e in nested.EDITS]
+    jobs += [(name, ".a = 1", text) for name, sign in {"toml": "#", "ini": ";", "hcl": "#", "jsonc": "//", "nt": "#", "yaml": "#"}.items()
+             for text in ("", "\n", f"{sign} only\n", f"{sign} one\n\n{sign} two")]
+    for name, expr, text in jobs:
+        path = os.path.join(root, f"other.{name}")
+        put(path, text)
+        failed, answer = s.call("edit", file=f"other.{name}", expression=expr)
+        got = get(path)
+        put(path, text)
+        code = subprocess.run([binary, "-i", expr, path], capture_output=True, cwd=root).returncode
+        want = get(path)
+        os.remove(path)
+        kind = f"{name} {'refused' if failed else 'same'}"
+        results[kind] = results.get(kind, 0) + 1
+        check(f"{expr} on {text!r} in {name}: like -i", got == (text if failed else want) and (failed or not code), (answer, got, want))
+    return results
+
+
 def limits(s, root):
     put(os.path.join(root, "big.yaml"), "".join(f"key{i}: {{a: value {i}, b: [1, 2, 3]}}\n" for i in range(50000)))
     put(os.path.join(root, "line.yaml"), "a: " + "é" * 100000 + "\n")
@@ -520,6 +543,7 @@ def main():
         tools(s, root)
         edits(s, root)
         like_inplace = same_as_inplace(s, root, binary)
+        others = other_formats(s, root, binary)
         limits(s, root)
         escapes(s, root, outside)
         raced = [swapped(s, root, outside, folder) for folder in (False, True)]
@@ -527,7 +551,7 @@ def main():
         if WINDOWS:
             other_disks(binary, root)
         next(late, None)
-    print(f"edit and -i: {like_inplace}")
+    print(f"edit and -i: {like_inplace} {others}")
     print(f"swapped links: {raced}")
     print(f"{count[0]} checks right, {count[1]} wrong")
     sys.exit(count[1] > 0)
