@@ -51,6 +51,16 @@ test "keys of merged maps" {
     }
 }
 
+test "a new map keeps all keys of its values" {
+    provide { Sealed } {
+        let doc: str = "x: &x {e: 0}\nf: {<<: *x, c: 1, e: 2}\n"
+        assert answer("{\"q\": 1, \"r\": .f}", doc) == "q: 1\nr:\n  <<: *x\n  c: 1\n  e: 2\n"
+        assert answer(".k = {\"q\": 1, \"r\": .f} | .x.e", doc) == "0\n"
+        assert answer("{\"ab\": 1, \"a*\": 2}", doc) == "ab: 1\na*: 2\n"
+        assert answer("{\"a\": 1, \"a\": 2}", doc) == "a: 2\n"
+    }
+}
+
 test "assignment" {
     provide { Sealed } {
         assert answer(".a = .b", "a: 1 # one\nb: {c: 2}\n") == "a: {c: 2} # one\nb: {c: 2}\n"

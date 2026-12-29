@@ -227,8 +227,9 @@ priv fn op_collect_object(mut e: Eval, c: Ctx) -> Ctx needs { World } fails { Ba
                 for h in 0..have.len() {
                     for k in 0..len {
                         let right: u32 = e.pool[mark + k]
-                        let new: u32 = if ours && len == 1 { e.multiply_own(c, have[h], right, 0)? }
-                            else { e.multiply(c, have[h], right, 0)? }
+                        // a key is only that key: not the same one in a map that is merged in, and with a `*` in it no others
+                        let new: u32 = if ours && len == 1 { e.multiply_own(c, have[h], right, NO_ALIAS | EXACT)? }
+                            else { e.multiply(c, have[h], right, NO_ALIAS | EXACT)? }
                         next.push(new)
                     }
                 }

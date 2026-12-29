@@ -616,6 +616,9 @@ HAS_YES = re.compile(r"\b(yes|no|on|off)\b|\d:[0-5]?\d", re.I)
 READ_AGAIN = re.compile(r"@yamld|from_?yaml|@jsond|from_?json", re.I)
 # with it yq finds a merged key again that another one has replaced
 SPLIT_MERGE = re.compile(r"split_?doc", re.I)
+# `{"q": .a, "r": .f}` keeps all keys of `.f` in uq, in yq those that replace a merged one get lost, or others when one has a `*`
+BUILDS_MAP = re.compile(r"\{.*:.*,.*\}", re.S)
+ODD_KEY = re.compile(r"<<|[*?][^\s:]*\s*:")
 # with two documents in `ea` `[1]` is `[1, 1]` in yq, and `1 as $x` runs twice
 FIXED_LIST = re.compile(r"\[(?:[-+*/%\s,(){}:\[\]\d$]|(?<=\d)\.\d|\b(?:true|false|null|(?:str)?env|[A-Z_]+)\b|(?<=\$)\w+)+\]|(?:\d|\btrue|\bfalse|\bnull|\$\w+)\)*\s*as\s*\$")
 
@@ -964,9 +967,10 @@ def check(yq, uq, case, timeout=TIMEOUT):
     fixed = (case.doc2 or "ea" in case.flags) and any(FIXED_LIST.search(re.sub(STRING, "0", x)) for x in [row["expr"], *inner])
     sorted_twice = kind == "wrong" and SORT_KEYS.search(row["expr"]) and any(has_key_twice(uq, x) for x in (case.doc, case.doc2, want[1]))
     everything = row["expr"] + case.doc + case.doc2
+    all_keys = BUILDS_MAP.search(row["expr"]) and ODD_KEY.search(everything)
     longer = LONGER_TEXT.search(row["expr"]) and HAS_YES.search(everything) or SAME_NUMBER.search(row["expr"]) and HAS_LONG.search(everything)
     infinite = READ_AGAIN.search(row["expr"]) and re.search(r"[+-]Inf|NaN", want[1])
-    return "different on purpose" if kind == "wrong" and (infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
+    return "different on purpose" if kind == "wrong" and (all_keys or infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
 
 
 def shrink(yq, uq, case, want, got):
