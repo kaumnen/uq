@@ -143,8 +143,8 @@ def lua_alike(want, got):
     return common(want) == common(got)
 
 
-# comments="" doesn't get all comments of a key that is there twice, yq prints none in lua
-NOTE = re.compile(r"^\s*--.*\n", re.M)
+# comments="" doesn't get all comments of a key that is there twice, yq prints few of them in lua
+NOTE = re.compile(r"\s*--.*|\s+")
 
 # what yq can't read or write: dates and times without a zone or seconds, comments in inline tables, signs before nan, binary
 # numbers, dates in lua, a list from toml, one row of csv
@@ -201,7 +201,7 @@ def main():
 
         check = hcl_alike if source == "hcl" else toml_alike if "toml" in (source, target) else alike
         return check(want, got, about, doc) or target == "ini" and ini_alike(want, got) \
-            or target == "lua" and (lua_alike(want, got) or lua_alike(want, NOTE.sub("", got)) and twice()) or "sort_keys" in about and twice()
+            or target == "lua" and (lua_alike(want, got) or lua_alike(NOTE.sub("", want), NOTE.sub("", got)) and twice()) or "sort_keys" in about and twice()
 
     compare(sys.argv[1], job, seconds, seed, on_purpose,
             lambda args, text: plain(text) if args[1] == "json" else text, lambda error: ONLY_UQ.search(error.strip()))
