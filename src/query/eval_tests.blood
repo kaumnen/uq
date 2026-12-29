@@ -226,6 +226,13 @@ test "nodes that move after a few were looked at" {
     }
 }
 
+test "the line of an empty document" {
+    provide { Sealed } {
+        assert answer("line", "a: 1\n---") == "1\n3\n"
+        assert answer("line", "a: 1\n---\n") == "1\n3\n"
+    }
+}
+
 /// What `-P` gives, on the short way or with its expression.
 priv fn pretty(doc: str, short: bool) -> str needs { World, Posix, std.sys.Stdio } {
     let w: Work = Work { e: Eval.new(), p: Printer.new() }
