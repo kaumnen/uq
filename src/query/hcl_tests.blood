@@ -209,8 +209,8 @@ test "where hcl values are" {
         let root: u32 = e.read_hcl(uq.yaml.Text { at: 0, len: doc.len.to_u32() }, std.slice.to_vec(doc)) ?? 0
         let s: HclScan = HclScan.new(std.slice.to_vec(doc))
         let found: Vec<str> = []
-        for id in root + 1..e.t.nodes.len().to_u32() {
-            let n: uq.yaml.Node = e.t.nodes[id]
+        for id in root + 1..e.t.len().to_u32() {
+            let n: uq.yaml.Node = e.t.node(id)
             if n.key == uq.yaml.IS_KEY || n.pos >= uq.yaml.FAR_POS { continue }
             let end: u64 = s.value_end(n.pos.to_u64(), n.key & uq.yaml.AT_INDEX != 0)
             found.push(std.text.from_utf8_lossy(s.src.view_range(n.pos.to_u64(), end)))

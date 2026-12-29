@@ -1,0 +1,116 @@
+/// Parts of a document that the expression left alone.
+///
+/// Nobody has to compare them, and when the new text is read again a short stand-in is there for each of them.
+namespace uq.keep
+
+/// Smaller parts are read again.
+priv const SMALL: u32 = 8
+
+/// Behind the last node in `id`, as it was read. The reader numbers a node before what is in it.
+pub fn Keep.behind(k: Keep, t: uq.yaml.Tree, id: u32) -> u32 {
+    let at: u32 = id
+    while at != k.b.root && at != 0 {
+        let n: uq.yaml.Node = k.node(t, at)
+        if n.next != 0 { return n.next }
+        at = n.parent
+    }
+    k.b.nodes_to
+}
+
+/// True when nothing in `new` changed. It can be false though nothing did.
+pub fn Keep.is_quiet(k: Keep, t: uq.yaml.Tree, old: u32, new: u32) -> bool {
+    old == new && old >= k.b.nodes_from && t.is_quiet(old, old + 1) && t.is_quiet(old, k.behind(t, old))
+}
+
+/// The sum of all comments in `root`, `.None` when it is nested too deep.
+pub fn Keep.all_notes(k: Keep, t: uq.yaml.Tree, s: [u8], root: u32) -> Option<u64> {
+    let any: bool = for i in 1..t.extras.len() { if has_notes(t.extras[i]) { break true } } else { false }
+    let sum: u64 = 0
+    if !any || k.add_notes(t, s, root, 0, mut sum) { .Some(sum) } else { .None }
+}
+
+pub fn Keep.add_notes(k: Keep, t: uq.yaml.Tree, s: [u8], id: u32, depth: u32, mut sum: u64) -> bool {
+    if depth > DEEPEST { return false }
+    if t.extra_id(id) != 0 { sum = add(sum, extra_notes(t, s, t.extra(id))) }
+    let c: u32 = if is_list(t.bare(id)) { t.child(id) } else { 0 }
+    if c != 0 && k.is_quiet(t, id, id) {
+        for i in id + 1..k.behind(t, id) { if t.extra_id(i) != 0 { sum = add(sum, extra_notes(t, s, t.extra(i))) } }
+        return true
+    }
+    while c != 0 {
+        if !k.add_notes(t, s, c, depth + 1, mut sum) { return false }
+        c = t.next(c)
+    }
+    true
+}
+
+priv fn has_notes(x: uq.yaml.Extra) -> bool { x.head.len + x.line.len + x.foot.len > 0 }
+
+pub fn extra_notes(t: uq.yaml.Tree, s: [u8], x: uq.yaml.Extra) -> u64 {
+    let sum: u64 = 0
+    for c in [x.head, x.line, x.foot] { if c.len > 0 { sum = add(sum, sum_notes(t.bytes(s, c))) } }
+    sum
+}
+
+/// Gets the edits ready for `Keep.is_far`.
+pub fn Keep.sort_edits(mut k: Keep) {
+    k.order.clear()
+    for i in 0..k.edits.len() { k.order.push((k.edits[i].at, k.edits[i].end)) }
+    k.order.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => a.0.cmp(b.0) })
+    // the furthest end so far
+    for i in 1..k.order.len() { k.order[i].1 = std.num.max(k.order[i].1, k.order[i - 1].1) }
+}
+
+/// No edit touches `from..to`.
+priv fn Keep.is_far(k: Keep, from: u64, to: u64) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = k.order.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2
+        if k.order[mid].0 <= to { lo = mid + 1 } else { hi = mid }
+    }
+    lo == 0 || k.order[lo - 1].1 < from
+}
+
+/// Can a number stand in for the map or list `id` when the new text is read? Then the text gets it here.
+pub fn Keep.skip(mut k: Keep, t: uq.yaml.Tree, s: [u8], id: u32, json: bool) -> bool {
+    if !k.b.plain || k.strip || id < k.b.nodes_from || id >= k.b.nodes_to { return false }
+    let n: uq.yaml.Node = t.bare(id)
+    if n.child == 0 || !k.is_quiet(t, id, id) || k.behind(t, id) - id < SMALL { return false }
+    let at: u64 = t.pos(id).to_u64()
+    let end: u64 = k.end(id)
+    if at >= end || end > s.len { return false }
+    // comments inside of brackets can belong to what is around them
+    if json && k.mark_in(at, end) is .Some(_) { return false }
+    let map: bool = n.kind is .Map
+    let mark: std.bytes.Bytes = std.bytes.Bytes.new()
+    if s[at] == '{' || s[at] == '[' {
+        if !k.is_far(at, end) || !json && n.style & uq.yaml.FLOW == 0 { return false }
+        mark.push_str(if json { if map { "{\"$id\":0}" } else { "[$id]" } } else if map { "{$id: }" } else { "[$id]" })
+    } else {
+        // a tag or anchor
+        if json || n.style & uq.yaml.FLOW != 0 || s[at] == '&' || s[at] == '!' || !k.is_far(line_start(s, at), skip_gap(s, end)) { return false }
+        mark.push_str(if map { "$id:" } else { "- $id" })
+    }
+    let text: uq.yaml.Text = k.put_as_is(mark.view_of())
+    k.skips.push(Edit { at: at, end: end, text: text, rank: VALUE })
+    true
+}
+
+/// What the stand-in for `id` adds to a sum.
+pub fn Sum.stand_in(mut m: Sum, id: u32, map: bool, json: bool) {
+    let name: str = "$id"
+    m.mix(if map { 6 } else { 7 })
+    if json {
+        m.mix(if map { 4 } else { 5 })
+        m.word(name)
+        if map { m.mix(5); m.word("0") }
+    } else {
+        m.mix((if map { uq.yaml.TAG_MAP } else { uq.yaml.TAG_SEQ }).to_u64())
+        m.mix(5)
+        m.mix(uq.yaml.TAG_INT.to_u64())
+        m.word(name)
+        if map { m.mix(5); m.mix(uq.yaml.TAG_NULL.to_u64()); m.word("") }
+    }
+    m.mix(8)
+}

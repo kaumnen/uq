@@ -114,12 +114,12 @@ priv fn calc_numbers(mut e: Eval, op: Op, l: u32, r: u32, ints: bool) -> u32 fai
 priv fn Eval.with_value(mut e: Eval, id: u32, tag: u16, text: yaml.Text) -> u32 fails { Unsupported } {
     if tag == 0 { fail Unsupported { what: "arithmetic with an alias" } }
     let new: u32 = e.copy_bare(id)
-    let n: yaml.Node = e.t.nodes[new]
+    let n: yaml.Node = e.t.node(new)
     n.kind = .Scalar
     n.child = 0
     n.tag = tag
     n.text = text
-    e.t.nodes[new] = n
+    e.t.set_node(new, n)
     new
 }
 
@@ -149,7 +149,7 @@ priv fn calc_add_scalars(mut e: Eval, c: Ctx, l: u32, r: u32) -> u32 needs { Wor
     let date: bool = tag == yaml.TAG_TIMESTAMP
     if a == yaml.TAG_STR && c.layout.len > 0 { date = e.as_date(c, l)? is .Some(_) }
     if date { return e.move_date(c, l, r, false)? }
-    if a == yaml.TAG_STR && b == yaml.TAG_NULL { return e.with_value(l, tag, e.t.nodes[l].text)? }
+    if a == yaml.TAG_STR && b == yaml.TAG_NULL { return e.with_value(l, tag, e.t.text(l))? }
     if a == yaml.TAG_STR || b == yaml.TAG_STR {
         let out: std.bytes.Bytes = std.bytes.Bytes.new()
         out.push_bytes(e.value(l))
@@ -166,13 +166,13 @@ priv fn calc_add_scalars(mut e: Eval, c: Ctx, l: u32, r: u32) -> u32 needs { Wor
 priv fn Eval.add_lists(mut e: Eval, l: u32, r: u32) -> u32 {
     let new: u32 = e.copy_bare(l)
     let first: u32 = e.first(l)
-    if first == 0 { e.t.nodes[new].style = 0 }
+    if first == 0 { e.t.set_style(new, 0) }
     let w: Tail = Tail { parent: new }
     e.add_all(mut w, l)
     if e.is_null(r) { return new }
     if e.kind(r) is .Seq { e.add_all(mut w, r); return new }
     let item: u32 = e.copy_deep(r)
-    if first != 0 { e.set_look(item, e.t.nodes[first].style) }
+    if first != 0 { e.set_look(item, e.t.style(first)) }
     e.link_item(mut w, item)
     new
 }
@@ -190,8 +190,8 @@ priv fn Eval.add_maps(mut e: Eval, l: u32, r: u32) -> u32 fails { Unsupported } 
         if found == 0 { e.add_pair(mut w, k, v) } else {
             let old: u32 = e.next(found)
             let value: u32 = e.copy_to(old, v)
-            e.t.nodes[value].next = e.next(old)
-            e.t.nodes[found].next = value
+            e.t.set_next(value, e.next(old))
+            e.t.set_next(found, value)
             if w.last == old { w.last = value }
         }
         k = e.next(v)
@@ -261,7 +261,7 @@ priv fn Eval.repeat_text(mut e: Eval, l: u32, r: u32) -> u32 fails { Bad, Unsupp
     e.update_attributes(new, string, 0)?
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     if part.len() > 0 { for _ in 0..n { out.push_bytes(part.view_of()) } }
-    e.t.nodes[new].text = e.t.keep(out.view_of())
+    e.t.set_text(new, e.t.keep(out.view_of()))
     new
 }
 
@@ -280,10 +280,10 @@ priv fn calc_divide(mut e: Eval, op: Op, l: u32, r: u32) -> u32 fails { Bad, Uns
 /// `"a,b" / ","`
 priv fn Eval.divide_text(mut e: Eval, l: u32, r: u32) -> u32 {
     let new: u32 = e.copy_bare(l)
-    e.t.nodes[new].kind = .Seq
-    e.t.nodes[new].tag = yaml.TAG_SEQ
+    e.t.set_kind(new, .Seq)
+    e.t.set_tag(new, yaml.TAG_SEQ)
     let w: Tail = Tail { parent: new }
-    let text: yaml.Text = e.t.nodes[l].text
+    let text: yaml.Text = e.t.text(l)
     if text.len == 0 { return new }
     let sep: Vec<u8> = e.value(r).to_vec()
     let from: u32 = 0
@@ -379,7 +379,7 @@ priv fn Eval.to_number(mut e: Eval, id: u32) -> u32 fails { Bad } {
     if is_number(e.tag(id)) { return id }
     let tag: u16 = if go_parse_int(e.value(id)) is .Some(_) { yaml.TAG_INT } else { yaml.TAG_FLOAT }
     if tag == yaml.TAG_FLOAT { math_float(e.value(id))? }
-    e.replacement(id, .Scalar, tag, e.t.nodes[id].text)
+    e.replacement(id, .Scalar, tag, e.t.text(id))
 }
 
 // Dates.
@@ -402,7 +402,7 @@ priv fn Eval.date(mut e: Eval, c: Ctx, id: u32) -> GoTime needs { World } fails 
     let own: yaml.Text = e.layout_of(c, id)
     let src: [u8] = e.src.view_of()
     let layout: [u8] = if own.len == 0 { RFC3339 } else { e.t.bytes(src, own) }
-    parse_date_time(layout, e.t.bytes(src, e.t.nodes[id].text), mut e.zones)?
+    parse_date_time(layout, e.t.bytes(src, e.t.text(id)), mut e.zones)?
 }
 
 /// `date`, none when it is something else
@@ -439,7 +439,7 @@ priv fn Eval.move_date(mut e: Eval, c: Ctx, l: u32, r: u32, back: bool) -> u32
 priv fn time_argument(mut e: Eval, c: Ctx, exp: u32, name: str) -> yaml.Text needs { World } fails { Bad, Unsupported } {
     let r: Ctx = run(mut e, c.reading(), exp)?
     if r.len == 0 { fail Bad { msg: "could not find $name for format_time" } }
-    e.t.nodes[e.at(r, 0)].text
+    e.t.text(e.at(r, 0))
 }
 
 /// `with_dtf("2006"; exp)`
@@ -465,9 +465,9 @@ priv fn op_format_time(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails
             Bad { .. } => e.t.add(yaml.Node { tag: yaml.TAG_STR, text: e.t.keep(text.view_of()) })
             _ => ?
         }
-        let key: u32 = e.t.nodes[id].key
-        e.t.nodes[new].parent = e.t.nodes[id].parent
-        e.t.nodes[new].key = if key == yaml.IS_KEY { 0 } else { key }
+        let key: u32 = e.t.key(id)
+        e.t.set_parent(new, e.t.parent(id))
+        e.t.set_key(new, if key == yaml.IS_KEY { 0 } else { key })
         out.push(new)
     }
     e.list(c, out)

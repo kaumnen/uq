@@ -21,7 +21,7 @@ pub fn emit_notes(t: uq.yaml.Tree, src: [u8], id: u32, indent: u32, mut out: std
         uq.Unsupported { what } => { out.truncate(from); fail uq.Unsupported { what } }
     }
     push_line_note(mut out, t, src, x.line, indent, 0)
-    if t.nodes[id].kind is .Scalar { push_foot(mut out, t, src, x.foot, indent, 0) }
+    if t.kind(id) is .Scalar { push_foot(mut out, t, src, x.foot, indent, 0) }
     out.push_byte('\n')
 }
 
@@ -31,8 +31,8 @@ priv fn walk_notes(t: uq.yaml.Tree, src: [u8], root: u32, indent: u32, mut out: 
     let id: u32 = root
     loop {
         let at: u32 = id
-        while t.nodes[at].kind is .Alias { at = t.nodes[at].child }
-        let n: uq.yaml.Node = t.nodes[at]
+        while t.kind(at) is .Alias { at = t.child(at) }
+        let n: uq.yaml.Node = t.node(at)
         let map: bool = n.kind is .Map
         let first: bool = false
         if n.kind is .Scalar { scalar(t, src, n, mut out)? } else {
@@ -62,7 +62,7 @@ priv fn walk_notes(t: uq.yaml.Tree, src: [u8], root: u32, indent: u32, mut out: 
                 stack.truncate(depth - 1)
                 push_foot(mut out, t, src, t.extra(o.id).foot, indent, depth)
                 if indent > 0 { new_line(mut out, indent.to_u64() * (depth - 1)) }
-                out.push_byte(if t.nodes[o.id].kind is .Map { '}' } else { ']' })
+                out.push_byte(if t.kind(o.id) is .Map { '}' } else { ']' })
                 id = o.id
                 continue
             }
@@ -70,15 +70,15 @@ priv fn walk_notes(t: uq.yaml.Tree, src: [u8], root: u32, indent: u32, mut out: 
             id = o.next
             push_notes(mut out, t, src, t.extra(id).head, indent, depth)
             if indent == 0 && t.extra(id).head.len > 0 { out.push_byte(' ') }
-            if t.nodes[o.id].kind is .Map {
-                let v: u32 = t.nodes[id].next
+            if t.kind(o.id) is .Map {
+                let v: u32 = t.next(id)
                 push_notes(mut out, t, src, t.extra(v).head, indent, depth)
-                push_text(mut out, t, src, t.nodes[id].text)
+                push_text(mut out, t, src, t.text(id))
                 out.push_byte(':')
                 if indent > 0 { out.push_byte(' ') }
                 id = v
             }
-            stack[depth - 1].next = t.nodes[id].next
+            stack[depth - 1].next = t.next(id)
             break
         }
     }
@@ -86,11 +86,11 @@ priv fn walk_notes(t: uq.yaml.Tree, src: [u8], root: u32, indent: u32, mut out: 
 
 /// The key of a value, 0 when it has none.
 priv fn key_of(t: uq.yaml.Tree, id: u32) -> u32 {
-    let n: uq.yaml.Node = t.nodes[id]
-    if n.parent == 0 || !(t.nodes[n.parent].kind is .Map) { return 0 }
-    let k: u32 = t.nodes[n.parent].child
-    if n.key != 0 && n.key != uq.yaml.IS_KEY && n.key & uq.yaml.AT_INDEX == 0 && t.nodes[n.key].next == id { return n.key }
-    while k != 0 && t.nodes[k].next != id { k = t.nodes[t.nodes[k].next].next }
+    let n: uq.yaml.Node = t.node(id)
+    if n.parent == 0 || !(t.kind(n.parent) is .Map) { return 0 }
+    let k: u32 = t.child(n.parent)
+    if n.key != 0 && n.key != uq.yaml.IS_KEY && n.key & uq.yaml.AT_INDEX == 0 && t.next(n.key) == id { return n.key }
+    while k != 0 && t.next(k) != id { k = t.next(t.next(k)) }
     k
 }
 
@@ -103,7 +103,7 @@ priv fn opener(t: uq.yaml.Tree, id: u32) -> uq.yaml.Text {
 /// The comments behind an item or a pair and those below it.
 priv fn push_after(mut out: std.bytes.Bytes, t: uq.yaml.Tree, src: [u8], id: u32, indent: u32, depth: u64) {
     let k: u32 = key_of(t, id)
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.node(id)
     let whole: bool = n.kind is .Scalar || n.kind is .Alias || n.child == 0
     if whole && k != 0 { push_line_note(mut out, t, src, t.extra(k).line, indent, depth) }
     push_line_note(mut out, t, src, t.extra(id).line, indent, depth)
@@ -216,4 +216,12 @@ pub fn paint(b: [u8], mut out: std.bytes.Bytes) {
         out.push_bytes(b[from..i])
         if color != "" { out.push_str("\x1b[0m") }
     }
+}
+
+@inline
+priv fn new_line(mut out: std.bytes.Bytes, spaces: u64) {
+    let b: [u8] = BLANK
+    let n: u64 = std.num.min(spaces, b.len - 1)
+    out.push_bytes(b[0..n + 1])
+    while n < spaces { out.push_byte(' '); n += 1 }
 }

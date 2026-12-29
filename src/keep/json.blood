@@ -40,9 +40,9 @@ pub struct Fit {
 }
 
 /// Remembers the document that `r` just read.
-pub fn Keep.remember_json(mut k: Keep, mut r: uq.json.Reader, t: uq.yaml.Tree, root: u32, extras_from: u64) {
-    let b: Before = Before { nodes_from: root, extras_from: extras_from.to_u32(), root: root }
-    b.nodes = k.copy_nodes(t, root.to_u64())
+pub fn Keep.remember_json(mut k: Keep, mut r: uq.json.Reader, mut t: uq.yaml.Tree, root: u32, extras_from: u64) {
+    let b: Before = Before { nodes_from: root, nodes_to: t.len().to_u32(), extras_from: extras_from.to_u32(), root: root, plain: true }
+    k.watch(mut t, root)
     b.extras = t.extras.view_of()[extras_from..t.extras.len()].to_vec()
     b.ends = std.mem.take(mut r.ends)
     k.docs.push(move b)
@@ -55,16 +55,18 @@ pub fn Keep.compare_json(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], i: u64, root
     if !k.on { return }
     k.open_json(s, i)
     k.noted = noted
-    let sum: Sum = Sum {}
-    if !k.json_sum(mut sum, t, s, root, 0) { k.on = false; return }
-    k.sums.push(sum.nodes)
-    k.come = add(k.come, sum.notes)
+    let .Some(notes) = (if noted { k.all_notes(t, s, root) } else { Option.Some(0u64) }) else { k.on = false; return }
     let had: bool = false
-    for x in k.b.extras { if x.head.len + x.line.len + x.foot.len > 0 { had = true } }
-    k.strip = noted && had && sum.notes == 0 && k.lost_notes(t, root)
+    for x in k.b.extras { if has_notes(x) { had = true } }
+    k.strip = noted && had && notes == 0 && k.lost_notes(t, root)
     if k.strip { k.wiped = true }
     if !k.same_json_notes(t, s, k.b.root, root) { k.on = false; return }
-    try { k.json_value(mut t, s, k.b.root, root, false)? } catch { NoWay {} => { k.on = false } }
+    try { k.json_value(mut t, s, k.b.root, root, false)? } catch { NoWay {} => { k.on = false; return } }
+    k.sort_edits()
+    let sum: Sum = Sum {}
+    if !k.json_sum(mut sum, t, s, root, 0, true) { k.on = false; return }
+    k.sums.push(sum.nodes)
+    k.come = add(k.come, sum.notes)
 }
 
 priv fn Keep.open_json(mut k: Keep, s: [u8], i: u64) {
@@ -74,31 +76,33 @@ priv fn Keep.open_json(mut k: Keep, s: [u8], i: u64) {
 }
 
 /// Leaves out document `i`.
-pub fn Keep.drop_json(mut k: Keep, s: [u8], i: u64) {
+pub fn Keep.drop_json(mut k: Keep, t: uq.yaml.Tree, s: [u8], i: u64) {
     if !k.on { return }
     k.open_json(s, i)
-    let from: u64 = k.node(k.b.root).pos.to_u64()
+    let from: u64 = k.node(t, k.b.root).pos.to_u64()
     let to: u64 = k.end(k.b.root)
     if from >= s.len || !starts_line(s, from) || !ends_line(s, to) { k.on = false; return }
     k.remove(line_start(s, from), next_line(s, to))
 }
 
-/// The new text, or `.None` when it is not what the expression made.
-pub fn Keep.finish_json(mut k: Keep, s: [u8]) -> Option<std.bytes.Bytes> {
-    if k.sums.len() == 0 { return .None }
+/// Checks that the edits make what the expression made.
+pub fn Keep.finish_json(mut k: Keep, s: [u8]) -> bool {
+    if k.sums.len() == 0 { return false }
     if k.come == 0 && k.wiped { k.strip_json(s); k.spared = 0 }
-    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len + k.text.len())
-    try { k.apply(s, 0, s.len, 0, mut out)? } catch { NoWay {} => return .None }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
     // frees the old document before the new text is read
     k.b = Before {}
-    if k.is_right_json(out.view_of()) { .Some(move out) } else { .None }
+    try {
+        k.short_text(s, mut out)?
+        k.is_right_json(out.view_of())
+    } catch { NoWay {} => false }
 }
 
 /// Reads `b` and compares.
 pub fn Keep.is_right_json(mut k: Keep, b: [u8]) -> bool {
     let r: uq.json.Reader = uq.json.Reader.new(0)
     let t: uq.yaml.Tree = uq.yaml.Tree.new()
-    t.nodes.reserve(k.room)
+    t.reserve(k.room)
     let none: uq.yaml.Size = t.size()
     let docs: u64 = 0
     let notes: u64 = 0
@@ -108,7 +112,7 @@ pub fn Keep.is_right_json(mut k: Keep, b: [u8]) -> bool {
             t.cut(none)
             let .Some(root) = r.next(b, mut t)? else { break }
             let sum: Sum = Sum {}
-            if docs == k.sums.len() || !k.json_sum(mut sum, t, b, root, 0) || sum.nodes != k.sums[docs] { return false }
+            if docs == k.sums.len() || !k.json_sum(mut sum, t, b, root, 0, false) || sum.nodes != k.sums[docs] { return false }
             notes = add(notes, sum.notes)
             docs += 1
         }
@@ -117,12 +121,13 @@ pub fn Keep.is_right_json(mut k: Keep, b: [u8]) -> bool {
 }
 
 /// Adds all in `id` to the sum, a number counts as what it is after it was written and read. False when that can't be done.
-pub fn Keep.json_sum(mut k: Keep, mut m: Sum, t: uq.yaml.Tree, s: [u8], id: u32, depth: u32) -> bool {
-    let n: uq.yaml.Node = t.nodes[id]
+/// With `short` every part that can have a stand-in gets one.
+pub fn Keep.json_sum(mut k: Keep, mut m: Sum, t: uq.yaml.Tree, s: [u8], id: u32, depth: u32, short: bool) -> bool {
+    let n: uq.yaml.Node = t.node(id)
     if depth > DEEPEST || n.kind is .Alias { return false }
     if n.extra != 0 && k.noted {
         let x: uq.yaml.Extra = t.extra(id)
-        for c in [x.head, x.line, x.foot] { m.notes = add(m.notes, sum_notes(t.bytes(s, c))) }
+        m.notes = add(m.notes, extra_notes(t, s, x))
     }
     if n.kind is .Scalar {
         if n.key != uq.yaml.IS_KEY && n.tag != uq.yaml.TAG_STR && !k.plain(t, s, n) { return false }
@@ -133,8 +138,14 @@ pub fn Keep.json_sum(mut k: Keep, mut m: Sum, t: uq.yaml.Tree, s: [u8], id: u32,
     m.mix(if n.kind is .Map { 6 } else { 7 })
     let c: u32 = n.child
     while c != 0 {
-        if !k.json_sum(mut m, t, s, c, depth + 1) { return false }
-        c = t.nodes[c].next
+        if short && is_list(t.bare(c)) && k.skip(t, s, c, true) {
+            if k.noted { m.notes = add(m.notes, extra_notes(t, s, t.extra(c))) }
+            m.stand_in(c, t.kind(c) is .Map, true)
+            c = t.next(c)
+            continue
+        }
+        if !k.json_sum(mut m, t, s, c, depth + 1, short) { return false }
+        c = t.next(c)
     }
     m.mix(8)
     true
@@ -152,8 +163,9 @@ pub fn Keep.plain(mut k: Keep, t: uq.yaml.Tree, s: [u8], n: uq.yaml.Node) -> boo
 // Is it the same?
 
 pub fn Keep.same_json(mut k: Keep, t: uq.yaml.Tree, s: [u8], old: u32, new: u32, depth: u32) -> bool {
-    let a: uq.yaml.Node = k.node(old)
-    let b: uq.yaml.Node = t.nodes[new]
+    if !k.strip && k.is_quiet(t, old, new) { return true }
+    let a: uq.yaml.Node = k.node(t, old)
+    let b: uq.yaml.Node = t.node(new)
     if a.kind != b.kind || depth > DEEPEST { return false }
     if depth > 0 && !k.same_json_notes(t, s, old, new) { return false }
     if a.kind is .Scalar { return k.same_json_leaf(t, s, a, b) }
@@ -162,8 +174,8 @@ pub fn Keep.same_json(mut k: Keep, t: uq.yaml.Tree, s: [u8], old: u32, new: u32,
     let y: u32 = b.child
     while x != 0 && y != 0 {
         if !k.same_json(t, s, x, y, depth + 1) { return false }
-        x = k.node(x).next
-        y = t.nodes[y].next
+        x = k.node(t, x).next
+        y = t.next(y)
     }
     x == y
 }
@@ -176,14 +188,14 @@ pub fn Keep.same_json_leaf(mut k: Keep, t: uq.yaml.Tree, s: [u8], a: uq.yaml.Nod
 }
 
 pub fn Keep.same_json_notes(k: Keep, t: uq.yaml.Tree, s: [u8], old: u32, new: u32) -> bool {
-    if !k.noted || k.strip || k.node(old).extra == 0 && t.nodes[new].extra == 0 { return true }
-    let a: uq.yaml.Extra = k.extra(old)
+    if !k.noted || k.strip || k.node(t, old).extra == 0 && t.extra_id(new) == 0 { return true }
+    let a: uq.yaml.Extra = k.extra(t, old)
     let b: uq.yaml.Extra = t.extra(new)
     is_same_note(t, s, a.head, b.head) && is_same_note(t, s, a.line, b.line) && k.same_foot(t, s, old, new)
 }
 
 pub fn Keep.same_foot(k: Keep, t: uq.yaml.Tree, s: [u8], old: u32, new: u32) -> bool {
-    !k.noted || k.strip || is_same_note(t, s, k.extra(old).foot, t.extra(new).foot)
+    !k.noted || k.strip || is_same_note(t, s, k.extra(t, old).foot, t.extra(new).foot)
 }
 
 // Where things are.
@@ -212,16 +224,16 @@ pub fn Keep.line_tail(k: Keep, s: [u8], at: u64) -> u64 {
 }
 
 /// All entries of an object or array.
-pub fn Keep.json_items(k: Keep, s: [u8], id: u32, mut around: Vec<Around>) -> Vec<Item> {
-    let n: uq.yaml.Node = k.node(id)
+pub fn Keep.json_items(k: Keep, t: uq.yaml.Tree, s: [u8], id: u32, mut around: Vec<Around>) -> Vec<Item> {
+    let n: uq.yaml.Node = k.node(t, id)
     let map: bool = n.kind is .Map
     let out: Vec<Item> = []
     let open: u64 = n.pos.to_u64() + 1
     let from: u64 = k.line_tail(s, open)
     let c: u32 = n.child
     while c != 0 {
-        let x: Item = Item { val: c, at: k.node(c).pos.to_u64() }
-        if map { x.key = c; x.val = k.node(c).next; x.sign = skip_json(s, k.end(c)) }
+        let x: Item = Item { val: c, at: k.node(t, c).pos.to_u64() }
+        if map { x.key = c; x.val = k.node(t, c).next; x.sign = skip_json(s, k.end(c)) }
         x.stop = k.end(x.val)
         let a: Around = Around { all: x.at, top: x.at, tail: x.stop }
         let i: u64 = k.mark_at(from)
@@ -240,13 +252,13 @@ pub fn Keep.json_items(k: Keep, s: [u8], id: u32, mut around: Vec<Around>) -> Ve
         from = a.tail
         out.push(x)
         around.push(a)
-        c = k.node(x.val).next
+        c = k.node(t, x.val).next
     }
     out
 }
 
 /// What the file looks like, by what most of it has.
-pub fn Keep.look_json(mut k: Keep, s: [u8]) {
+pub fn Keep.look_json(mut k: Keep, t: uq.yaml.Tree, s: [u8]) {
     if k.looked { return }
     k.looked = true
     let steps: Map<Vec<u8>, u64> = Map.new()
@@ -258,10 +270,10 @@ pub fn Keep.look_json(mut k: Keep, s: [u8]) {
     let short: i64 = 0
     let seen: u64 = 0
     k.json.step = b"  ".to_vec()
-    for i in 0..k.b.nodes.len() {
-        let n: uq.yaml.Node = k.b.nodes[i]
+    for id in k.b.nodes_from..k.b.nodes_to {
+        let n: uq.yaml.Node = k.node(t, id)
         if n.kind is .Scalar || n.child == 0 { continue }
-        let first: uq.yaml.Node = k.node(n.child)
+        let first: uq.yaml.Node = k.node(t, n.child)
         let at: u64 = first.pos.to_u64()
         let own: bool = starts_line(s, at)
         if n.kind is .Map {
@@ -298,8 +310,8 @@ pub fn Keep.look_json(mut k: Keep, s: [u8]) {
 /// Changes a value into another one. `flat` is for one inside of brackets on the same line.
 pub fn Keep.json_value(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, new: u32, flat: bool) fails { NoWay } {
     if k.same_json(t, s, old, new, 0) { return }
-    let a: uq.yaml.Node = k.node(old)
-    let b: uq.yaml.Node = t.nodes[new]
+    let a: uq.yaml.Node = k.node(t, old)
+    let b: uq.yaml.Node = t.node(new)
     if k.depth > DEEPEST || b.kind is .Alias { fail NoWay {} }
     if is_list(a) && a.kind == b.kind && a.child != 0 {
         let mark: u64 = k.edits.len()
@@ -311,7 +323,7 @@ pub fn Keep.json_value(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, new:
         k.edits.truncate(mark)
         k.spared = spared
     }
-    k.look_json(s)
+    k.look_json(t, s)
     if is_list(a) && a.kind == b.kind && a.child == 0 && b.child != 0 && k.noted {
         // only comments in it
         if k.mark_in(a.pos.to_u64(), k.end(old)) is .Some(_) { return k.fill_json(t, s, old, new)? }
@@ -338,11 +350,11 @@ pub fn Keep.fill_json(mut k: Keep, t: uq.yaml.Tree, s: [u8], old: u32, new: u32)
     let base: Vec<u8> = s[from..end].to_vec()
     base.append_copy(k.json.step)
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let c: u32 = t.nodes[new].child
+    let c: u32 = t.child(new)
     while c != 0 {
         let f: Fresh = Fresh { val: c }
-        if t.nodes[new].kind is .Map { f.key = c; f.val = t.nodes[c].next }
-        c = t.nodes[f.val].next
+        if t.kind(new) is .Map { f.key = c; f.val = t.next(c) }
+        c = t.next(f.val)
         let text: std.bytes.Bytes = k.new_entry(t, s, f, Fit { comma: c != 0, flat: false }, base)?
         out.push_bytes(base)
         out.push_bytes(text.view_of())
@@ -354,9 +366,9 @@ pub fn Keep.fill_json(mut k: Keep, t: uq.yaml.Tree, s: [u8], old: u32, new: u32)
 
 pub fn Keep.json_entries(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, new: u32) fails { NoWay } {
     if !k.same_foot(t, s, old, new) { fail NoWay {} }
-    k.look_json(s)
+    k.look_json(t, s)
     let around: Vec<Around> = []
-    let items: Vec<Item> = k.json_items(s, old, mut around)
+    let items: Vec<Item> = k.json_items(t, s, old, mut around)
     let fresh: Vec<Fresh> = k.pair_up(t, s, items, new)?
     let kept: Vec<bool> = []
     for _ in 0..items.len() { kept.push(false) }
@@ -373,11 +385,11 @@ pub fn Keep.json_entries(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], old: u32, ne
     if last < 0 {
         // it gets empty, only comments stay
         let end: u64 = k.end(old) - 1
-        let i: u64 = k.mark_at(k.node(old).pos.to_u64())
-        let left: bool = around[0].all < around[0].top || !k.strip && k.extra(old).foot.len > 0
+        let i: u64 = k.mark_at(k.node(t, old).pos.to_u64())
+        let left: bool = around[0].all < around[0].top || !k.strip && k.extra(t, old).foot.len > 0
         if i < k.marks.len() && k.marks[i].at.to_u64() < items[0].at && k.marks[i].at.to_u64() < around[0].all { left = true }
         for a in around { if a.all < a.top { left = true } }
-        if !left { k.edits.push(Edit { at: k.node(old).pos.to_u64() + 1, end: end, text: uq.yaml.Text {}, rank: LAST }); return }
+        if !left { k.edits.push(Edit { at: k.node(t, old).pos.to_u64() + 1, end: end, text: uq.yaml.Text {}, rank: LAST }); return }
     }
     // a file with a comma behind the last entry keeps it
     let trailing: bool = around[n - 1].comma != 0
@@ -456,12 +468,12 @@ pub fn Keep.sum_marks(k: Keep, s: [u8], from: u64, to: u64) -> u64 {
 
 /// Edits for an entry that was there before.
 pub fn Keep.json_entry(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], x: Item, a: Around, f: Fresh) fails { NoWay } {
-    if x.key != 0 && !same_text(t, s, k.node(x.key).text, t.nodes[f.key].text) {
+    if x.key != 0 && !same_text(t, s, k.node(t, x.key).text, t.text(f.key)) {
         let name: std.bytes.Bytes = std.bytes.Bytes.new()
-        let b: [u8] = t.bytes(s, t.nodes[f.key].text)
+        let b: [u8] = t.bytes(s, t.text(f.key))
         uq.json.push_string(mut name, b, 0, b.len)
         let text: uq.yaml.Text = k.put(name.view_of())
-        k.replace(s, k.node(x.key).pos.to_u64(), k.end(x.key), text, VALUE)
+        k.replace(s, k.node(t, x.key).pos.to_u64(), k.end(x.key), text, VALUE)
     }
     if k.noted && !k.strip { k.json_notes(t, s, x, a, f)? }
     k.json_value(mut t, s, x.val, f.val, !starts_line(s, x.at))?
@@ -469,17 +481,17 @@ pub fn Keep.json_entry(mut k: Keep, mut t: uq.yaml.Tree, s: [u8], x: Item, a: Ar
 
 /// Edits for the comments of an entry.
 pub fn Keep.json_notes(mut k: Keep, t: uq.yaml.Tree, s: [u8], x: Item, a: Around, f: Fresh) fails { NoWay } {
-    let old: uq.yaml.Extra = k.extra(x.id())
+    let old: uq.yaml.Extra = k.extra(t, x.id())
     let new: uq.yaml.Extra = t.extra(f.id())
-    let was: uq.yaml.Extra = k.extra(x.val)
+    let was: uq.yaml.Extra = k.extra(t, x.val)
     let is: uq.yaml.Extra = t.extra(f.val)
     if x.key != 0 {
         if !is_same_note(t, s, old.line, new.line) || !is_same_note(t, s, old.foot, new.foot) { fail NoWay {} }
         // this one is behind a bracket that may be gone
-        if new.line.len > 0 && (is_list(t.nodes[f.val]) && t.nodes[f.val].child != 0) != (is_list(k.node(x.val)) && k.node(x.val).child != 0) { fail NoWay {} }
+        if new.line.len > 0 && (is_list(t.node(f.val)) && t.child(f.val) != 0) != (is_list(k.node(t, x.val)) && k.node(t, x.val).child != 0) { fail NoWay {} }
     }
-    if !is_list(k.node(x.val)) && !is_same_note(t, s, was.foot, is.foot) { fail NoWay {} }
-    if is_list(k.node(x.val)) && was.foot.len > 0 && !is_list(t.nodes[f.val]) { fail NoWay {} }
+    if !is_list(k.node(t, x.val)) && !is_same_note(t, s, was.foot, is.foot) { fail NoWay {} }
+    if is_list(k.node(t, x.val)) && was.foot.len > 0 && !is_list(t.node(f.val)) { fail NoWay {} }
     let more: bool = x.key != 0 && is.head.len > 0
     if more || !is_same_note(t, s, old.head, new.head) {
         if !starts_line(s, a.all) || !starts_line(s, x.at) { fail NoWay {} }
@@ -493,7 +505,7 @@ pub fn Keep.json_notes(mut k: Keep, t: uq.yaml.Tree, s: [u8], x: Item, a: Around
     }
     if is_same_note(t, s, was.line, is.line) { return }
     // the old one, if it is not in between
-    if !ends_line(s, a.tail) || k.mark_in(if x.key != 0 { k.end(x.key) } else { x.at }, k.node(x.val).pos.to_u64()) is .Some(_) { fail NoWay {} }
+    if !ends_line(s, a.tail) || k.mark_in(if x.key != 0 { k.end(x.key) } else { x.at }, k.node(t, x.val).pos.to_u64()) is .Some(_) { fail NoWay {} }
     let i: u64 = k.mark_at(x.stop)
     let alone: bool = i < k.marks.len() && k.marks[i].at.to_u64() < a.tail && mark_end(k.marks[i]) == a.tail && is.line.len > 0
     let first: u64 = i
@@ -586,14 +598,14 @@ pub fn Keep.new_entry(k: Keep, t: uq.yaml.Tree, s: [u8], f: Fresh, fit: Fit, bas
 
 pub fn Keep.put_entry(k: Keep, t: uq.yaml.Tree, s: [u8], f: Fresh, fit: Fit, depth: u32, mut out: std.bytes.Bytes) fails { NoWay } {
     let flat: bool = fit.flat
-    let n: uq.yaml.Node = t.nodes[f.val]
+    let n: uq.yaml.Node = t.node(f.val)
     let full: bool = is_list(n) && n.child != 0
     if k.noted {
         k.put_heads(t, s, t.extra(f.id()).head, depth, flat, mut out)
         if f.key != 0 { k.put_heads(t, s, t.extra(f.val).head, depth, flat, mut out) }
     }
     if f.key != 0 {
-        let b: [u8] = t.bytes(s, t.nodes[f.key].text)
+        let b: [u8] = t.bytes(s, t.text(f.key))
         uq.json.push_string(mut out, b, 0, b.len)
         out.push_byte(':')
         if k.json.colon { out.push_byte(' ') }
@@ -630,7 +642,7 @@ pub fn Keep.steps(k: Keep, depth: u32) -> Vec<u8> {
 
 /// Writes a value, on one line with `flat`. Its own comments are left out.
 pub fn Keep.put_json(k: Keep, t: uq.yaml.Tree, s: [u8], id: u32, depth: u32, flat: bool, mut out: std.bytes.Bytes) fails { NoWay } {
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.node(id)
     if n.kind is .Alias || depth > DEEPEST { fail NoWay {} }
     if n.kind is .Scalar {
         try { uq.json.scalar(t, s, n, mut out)? } catch { uq.Bad { .. } | uq.Unsupported { .. } => fail NoWay {} }
@@ -645,9 +657,9 @@ pub fn Keep.put_json(k: Keep, t: uq.yaml.Tree, s: [u8], id: u32, depth: u32, fla
     let c: u32 = n.child
     while c != 0 {
         let f: Fresh = Fresh { val: c }
-        if map { f.key = c; f.val = t.nodes[c].next }
+        if map { f.key = c; f.val = t.next(c) }
         if !one { out.push_byte('\n'); out.push_bytes(k.steps(depth + 1)) } else if c != n.child && k.json.comma { out.push_byte(' ') }
-        c = t.nodes[f.val].next
+        c = t.next(f.val)
         k.put_entry(t, s, f, Fit { comma: c != 0, flat: one }, depth + 1, mut out)?
     }
     if !one && n.child != 0 { out.push_byte('\n'); out.push_bytes(k.steps(depth)) }
@@ -660,8 +672,8 @@ priv fn is_short(k: Keep, t: uq.yaml.Tree, n: uq.yaml.Node) -> bool {
     let c: u32 = n.child
     while c != 0 {
         let x: uq.yaml.Extra = t.extra(c)
-        if is_list(t.nodes[c]) || k.noted && x.head.len + x.line.len > 0 { return false }
-        c = t.nodes[c].next
+        if is_list(t.node(c)) || k.noted && x.head.len + x.line.len > 0 { return false }
+        c = t.next(c)
     }
     true
 }

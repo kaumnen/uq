@@ -25,7 +25,7 @@ priv fn hash_of(b: [u8]) -> u64 { std.hash.xxh64(b, 0) }
 /// Adds the keys of `map` that are not in `n` yet.
 pub fn Eval.index(e: Eval, mut n: Names, map: u32) {
     let k: u32 = e.first(map)
-    if n.map == map && n.first == k && n.last != 0 && e.t.nodes[n.last].parent == map { k = e.next(e.next(n.last)) } else {
+    if n.map == map && n.first == k && n.last != 0 && e.t.parent(n.last) == map { k = e.next(e.next(n.last)) } else {
         n.keys.clear()
         n.map = map
         n.first = k

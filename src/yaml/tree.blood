@@ -59,7 +59,7 @@ pub const NO_POS: u32 = 0xffff_ffff
 /// `Node.pos` of a node from some other input
 pub const FAR_POS: u32 = 0xffff_fffe
 
-/// 36 bytes. Links are indexes into `Tree.nodes`, 0 is none.
+/// All about a node, `Tree` keeps it in less space. Links are the numbers of other nodes, 0 is none.
 @derive(Copy)
 pub struct Node {
     /// scalar value or alias name
@@ -79,9 +79,37 @@ pub struct Node {
     pub style: u8 = 0
 }
 
+// `Pack.form`
+priv const THIN: u8 = 0
+priv const SCALAR: u8 = 1
+priv const SEQ: u8 = 2
+priv const MAP: u8 = 3
+priv const ALIAS: u8 = 4
+
+/// What every node has, 16 bytes.
+@derive(Copy)
+priv struct Pack {
+    /// `THIN`: where the text is. Others: `Node.child`
+    priv a: u32 = 0
+    /// `THIN`: how long the text is. Others: `Node.extra`, the text is there too
+    priv b: u32 = 0
+    priv next: u32 = 0
+    priv tag: u16 = 0
+    priv form: u8 = THIN
+    priv style: u8 = 0
+}
+
+@derive(Copy)
+priv struct Link {
+    priv parent: u32 = 0
+    priv key: u32 = 0
+}
+
 /// What most nodes don't have.
 @derive(Copy)
 pub struct Extra {
+    /// `Node.text`, unless it is in the node
+    pub text: Text = Text {}
     pub anchor: Text = Text {}
     pub head: Text = Text {}
     pub line: Text = Text {}
@@ -138,7 +166,21 @@ pub struct Raw {
 }
 
 pub struct Tree {
-    pub nodes: Vec<Node>
+    priv packs: Vec<Pack>
+    /// The nodes from `loose_from` to `loose_to` have none, and the last ones when it is shorter than that, see `Tree.link`.
+    priv links: Vec<Link>
+    priv loose_from: u32 = 0
+    priv loose_to: u32 = 0
+    /// `fresh` for these
+    priv loose_fresh: bool = false
+    /// `Node.pos`
+    priv places: Vec<u32>
+    /// `places` gets the new nodes too
+    pub placed: bool = true
+    /// what is above all nodes that are not linked yet
+    pub root: u32 = 0
+    /// items that are not linked yet get `NEW_INDEX`
+    pub fresh: bool = false
     pub extras: Vec<Extra>
     /// the first one is for nodes that have none
     pub origins: Vec<Origin>
@@ -149,10 +191,26 @@ pub struct Tree {
     pub raws: Vec<Raw> = []
     /// the first one is for nodes that have none
     pub margins: Vec<Margin>
+    /// see `Tree.watch`
+    priv past: Early
 }
 
+/// Nodes as they were, for `-i`. They are copied in pages before the first change of one in it.
+priv struct Early {
+    /// changes of the nodes below it are watched
+    priv limit: u32 = 0
+    /// where the copy of a page is, 0 is none
+    priv pages: Vec<u32> = []
+    priv packs: Vec<Pack> = []
+    priv links: Vec<Link> = []
+    priv places: Vec<u32> = []
+}
+
+/// Nodes in a page.
+priv const PAGE: u64 = 64
+
 pub fn Tree.new() -> Tree {
-    Tree { nodes: [Node {}], extras: [Extra {}], origins: [Origin {}], tags: [], side: std.bytes.Bytes.new(), margins: [Margin {}] }
+    Tree { packs: [Pack {}], links: [Link {}], places: [NO_POS], extras: [Extra {}], origins: [Origin {}], tags: [], side: std.bytes.Bytes.new(), margins: [Margin {}], past: Early {} }
 }
 
 /// How big a tree was.
@@ -169,20 +227,24 @@ pub struct Size {
 
 pub fn Tree.size(t: Tree) -> Size {
     Size {
-        nodes: t.nodes.len(), extras: t.extras.len(), origins: t.origins.len(), tags: t.tags.len(), side: t.side.len()
+        nodes: t.packs.len(), extras: t.extras.len(), origins: t.origins.len(), tags: t.tags.len(), side: t.side.len()
         raws: t.raws.len(), margins: t.margins.len()
     }
 }
 
 /// Forgets everything that came after `to`, keeps the memory.
 pub fn Tree.cut(mut t: Tree, to: Size) {
-    t.nodes.truncate(to.nodes)
+    t.packs.truncate(to.nodes)
+    t.cut_links(to.nodes)
+    t.places.truncate(to.nodes)
     t.extras.truncate(to.extras)
     t.origins.truncate(to.origins)
     t.tags.truncate(to.tags)
     t.side.truncate(to.side)
     t.raws.truncate(to.raws)
     t.margins.truncate(to.margins)
+    if to.nodes < t.past.limit.to_u64() { t.past = Early {} }
+    t.fresh = false
 }
 
 @inline
@@ -221,24 +283,474 @@ pub fn Tree.raw(t: Tree, x: Text) -> Text {
     if x.at & SIDE != 0 && from < t.raws.len() && t.raws[from].at == x.at { t.raws[from].source } else { Text {} }
 }
 
+/// How many nodes there are, with number 0 that stands for none.
+@inline(always)
+pub fn Tree.len(t: Tree) -> u64 { t.packs.len() }
+
 @inline
 pub fn Tree.add(mut t: Tree, n: Node) -> u32 {
-    let id: u32 = t.nodes.len().to_u32()
-    t.nodes.push(n)
+    t.settle()
+    t.links.push(Link { parent: n.parent, key: n.key })
+    t.add_bare(n)
+}
+
+/// `add` for readers: `parent` and `key` don't count, `link` finds them.
+@inline
+pub fn Tree.add_bare(mut t: Tree, n: Node) -> u32 {
+    let id: u32 = t.packs.len().to_u32()
+    t.packs.push(t.pack(n))
+    if t.placed { t.places.push(n.pos) }
     id
 }
+
+/// `add_bare` for a scalar with nothing but text.
+@inline(always)
+pub fn Tree.add_leaf(mut t: Tree, x: Text, tag: u16, style: u8, pos: u32) -> u32 {
+    let id: u32 = t.packs.len().to_u32()
+    t.packs.push(Pack { a: x.at, b: x.len, next: 0, tag: tag, form: THIN, style: style })
+    if t.placed { t.places.push(pos) }
+    id
+}
+
+/// `add_leaf` without a style and place, `next` is what comes behind it.
+@inline(always)
+pub fn Tree.add_text(mut t: Tree, x: Text, tag: u16, next: u32) -> u32 {
+    let id: u32 = t.packs.len().to_u32()
+    t.packs.push(Pack { a: x.at, b: x.len, next: next, tag: tag })
+    if t.placed { t.places.push(NO_POS) }
+    id
+}
+
+/// `add_bare` for a map or list with nothing but its first child.
+@inline(always)
+pub fn Tree.add_holder(mut t: Tree, kind: Kind, tag: u16, child: u32) -> u32 {
+    let id: u32 = t.packs.len().to_u32()
+    t.packs.push(Pack { a: child, tag: tag, form: form_of(kind) })
+    if t.placed { t.places.push(NO_POS) }
+    id
+}
+
+/// Moves all that is in `from`, which nobody holds, to the scalar `to`.
+pub fn Tree.move_node(mut t: Tree, from: u32, to: u32) {
+    t.packs[to] = Pack { next: t.packs[to].next, ..t.packs[from] }
+    t.packs[from] = Pack {}
+    let k: u32 = t.child(to)
+    while k != 0 { t.set_parent(k, to); k = t.next(k) }
+    if from.to_u64() + 1 == t.packs.len() && !t.is_linked() { t.drop_from(from) }
+}
+
+/// `add_leaf` for a key and its value, gives the key.
+@inline(always)
+@overflow(wrap)
+pub fn Tree.add_pair(mut t: Tree, key: Text, tag: u16, x: Text, value_tag: u16) -> u32 {
+    let id: u32 = t.packs.len().to_u32()
+    t.packs.push(Pack { a: key.at, b: key.len, next: id + 1, tag: tag })
+    t.packs.push(Pack { a: x.at, b: x.len, tag: value_tag })
+    if t.placed { t.places.push(NO_POS); t.places.push(NO_POS) }
+    id
+}
+
+/// Forgets the nodes from `id` on, which came from `add_bare`.
+pub fn Tree.drop_from(mut t: Tree, id: u32) {
+    t.packs.truncate(id.to_u64())
+    t.cut_links(id.to_u64())
+    if t.placed { t.places.truncate(id.to_u64()) }
+}
+
+@inline(always)
+pub fn Tree.is_linked(t: Tree) -> bool { t.links.len() == t.packs.len() }
+
+/// Has it no links yet? Only for nodes of a document.
+@inline(always)
+pub fn Tree.is_loose(t: Tree, id: u32) -> bool { id >= t.loose_from && id < t.loose_to || id.to_u64() >= t.links.len() + (t.loose_to - t.loose_from).to_u64() }
+
+/// Where the links of a node are.
+@inline(always)
+priv fn Tree.slot(t: Tree, id: u32) -> u64 { (if id < t.loose_to { id } else { id - (t.loose_to - t.loose_from) }).to_u64() }
+
+/// To call when a document is read. From then on its nodes get links before one of them moves.
+@inline(always)
+pub fn Tree.settle(mut t: Tree) { if t.packs.len() - t.links.len() != (t.loose_to - t.loose_from).to_u64() { t.leave_out() } }
+
+/// The last nodes have no links and the next ones get some.
+@inline(never)
+priv fn Tree.leave_out(mut t: Tree) {
+    if t.loose_to != t.loose_from { t.link(); return }
+    t.loose_from = t.links.len().to_u32()
+    t.loose_to = t.packs.len().to_u32()
+    t.loose_fresh = std.mem.replace(mut t.fresh, false)
+}
+
+/// The links of a node that has none stored. It has to look for them, so this is only for a few.
+@inline(never)
+priv fn Tree.seek(t: Tree, id: u32) -> Link {
+    let first: u32 = first_index(if id < t.loose_to { t.loose_fresh } else { t.fresh })
+    let want: u32 = id
+    let before: u32 = 0
+    let steps: u32 = 0
+    loop {
+        let i: u32 = t.holder(want)
+        if i == 0 { return Link {} }
+        let p: Pack = t.packs[i]
+        if p.next != want {
+            return Link { parent: i, key: if p.form == SEQ { first + steps } else if steps & 1 == 0 { IS_KEY } else { before } }
+        }
+        if steps == 0 { before = i }
+        steps += 1
+        want = i
+    }
+}
+
+/// The node in front of `id`, or the map or list that starts with it.
+priv fn Tree.holder(t: Tree, id: u32) -> u32 {
+    // most readers number a node before what is in it and behind it
+    let i: u32 = id
+    while i > 1 { i -= 1; if t.packs[i].leads_to(id) { return i } }
+    for k in id + 1..t.packs.len().to_u32() { if t.packs[k].leads_to(id) { return k } }
+    0
+}
+
+@inline(always)
+priv fn Pack.leads_to(p: Pack, id: u32) -> bool { p.next == id || p.a == id && (p.form == SEQ || p.form == MAP) }
+
+@inline(always)
+priv fn Tree.link_of(t: Tree, id: u32) -> Link { if t.is_loose(id) { t.seek(id) } else { t.links[t.slot(id)] } }
+
+/// Forgets the links of the nodes from `n` on.
+priv fn Tree.cut_links(mut t: Tree, n: u64) {
+    if n >= t.loose_to.to_u64() { t.links.truncate(t.slot(n.to_u32())); return }
+    t.links.truncate(std.num.min(n, t.loose_from.to_u64()))
+    if n > t.loose_from.to_u64() { t.fresh = t.loose_fresh }
+    t.loose_from = 0
+    t.loose_to = 0
+}
+
+/// Finds `parent` and `key` of the nodes that came from `add_bare`.
+@inline
+pub fn Tree.link(mut t: Tree) { if !t.is_linked() { t.link_rest() } }
+
+@inline(never)
+priv fn Tree.link_rest(mut t: Tree) {
+    let own: Vec<Link> = if t.loose_to > 0 { t.links.view_of()[t.slot(t.loose_to)..t.links.len()].to_vec() } else { [] }
+    let from: u64 = if t.loose_to > 0 { t.loose_from.to_u64() } else { t.links.len() }
+    let known: u64 = t.loose_to.to_u64()
+    t.links.truncate(from)
+    t.loose_from = 0
+    t.loose_to = 0
+    let n: u64 = t.packs.len()
+    // piece by piece, all at once would be there twice
+    t.links.reserve(n - from)
+    let some: Vec<Link> = std.Vec.filled(std.num.min(n - from, 1024), Link {})
+    while t.links.len() + some.len() <= n { t.links.append_copy(some) }
+    while t.links.len() < n { t.links.push(Link {}) }
+    for i in 0..own.len() { t.links[known + i] = own[i] }
+    let fresh: bool = std.mem.replace(mut t.fresh, false)
+    if known == 0 { t.link_range(from, n, fresh); return }
+    t.link_range(from, known, t.loose_fresh)
+    t.link_range(known + own.len(), n, fresh)
+}
+
+/// What the first item of a list has as its key.
+priv fn first_index(fresh: bool) -> u32 { if fresh { uq.NEW_INDEX } else { AT_INDEX } }
+
+/// Finds the links of the nodes in `from..to`.
+priv fn Tree.link_range(mut t: Tree, from: u64, to: u64, fresh: bool) {
+    for i in from..to {
+        let p: Pack = t.packs[i]
+        if p.form != SEQ && p.form != MAP { continue }
+        let id: u32 = i.to_u32()
+        let k: u32 = p.a
+        if p.form == SEQ {
+            let at: u32 = first_index(fresh)
+            while k != 0 { t.links[k] = Link { parent: id, key: at }; at += 1; k = t.packs[k].next }
+            continue
+        }
+        while k != 0 {
+            t.links[k] = Link { parent: id, key: IS_KEY }
+            let v: u32 = t.packs[k].next
+            if v == 0 { break }
+            t.links[v] = Link { parent: id, key: k }
+            k = t.packs[v].next
+        }
+    }
+}
+
+/// The root of what a node is in.
+pub fn Tree.top(t: Tree, id: u32) -> u32 {
+    let up: u32 = id
+    loop {
+        if t.is_loose(up) { return t.root }
+        let above: u32 = t.links[t.slot(up)].parent
+        if above == 0 { return up }
+        up = above
+    }
+}
+
+@inline
+priv fn Tree.pack(mut t: Tree, n: Node) -> Pack {
+    if n.kind is .Scalar && n.extra == 0 && n.child == 0 {
+        return Pack { a: n.text.at, b: n.text.len, next: n.next, tag: n.tag, form: THIN, style: n.style }
+    }
+    let extra: u32 = n.extra
+    if extra != 0 { t.extras[extra].text = n.text } else if n.text.len > 0 {
+        extra = t.extras.len().to_u32()
+        t.extras.push(Extra { text: n.text })
+    }
+    Pack { a: n.child, b: extra, next: n.next, tag: n.tag, form: form_of(n.kind), style: n.style }
+}
+
+@inline(always)
+priv fn form_of(k: Kind) -> u8 {
+    match k { .Scalar => SCALAR, .Seq => SEQ, .Map => MAP, .Alias => ALIAS }
+}
+
+// What was before.
+
+/// From now on `Tree.old` gives every node there is as it is now. They all have links and places.
+pub fn Tree.watch(mut t: Tree) {
+    let from: u64 = t.past.limit.to_u64()
+    t.past.limit = t.packs.len().to_u32()
+    let pages: u64 = t.packs.len() / PAGE + 1
+    t.past.pages.append_move(std.Vec.filled(pages - t.past.pages.len(), 0u32))
+    // the page that was not full then
+    let at: u32 = t.past.pages[from / PAGE]
+    if at == 0 { return }
+    for i in from..std.num.min((from / PAGE + 1) * PAGE, t.packs.len()) {
+        let to: u64 = at.to_u64() - 1 + i % PAGE
+        t.past.packs[to] = t.packs[i]
+        t.past.links[to] = t.links[i]
+        t.past.places[to] = t.places[i]
+    }
+}
+
+/// To call before a node changes.
+@inline(always)
+priv fn Tree.touch(mut t: Tree, id: u32) { if id < t.past.limit { t.save(id) } }
+
+@inline(never)
+priv fn Tree.save(mut t: Tree, id: u32) {
+    let page: u64 = id.to_u64() / PAGE
+    if t.past.pages[page] != 0 { return }
+    t.past.pages[page] = t.past.packs.len().to_u32() + 1
+    for i in page * PAGE..(page + 1) * PAGE {
+        let there: bool = i < t.packs.len()
+        t.past.packs.push(if there { t.packs[i] } else { Pack {} })
+        t.past.links.push(if there { t.links[i] } else { Link {} })
+        t.past.places.push(if there { t.places[i] } else { NO_POS })
+    }
+}
+
+/// A node as it was at `watch`. `extras` are the ones from then, the first of them has number `from`.
+pub fn Tree.old(t: Tree, id: u32, extras: Vec<Extra>, from: u32) -> Node {
+    let at: u32 = t.past.pages[id.to_u64() / PAGE]
+    let i: u64 = at.to_u64() + id.to_u64() % PAGE
+    let p: Pack = if at == 0 { t.packs[id] } else { t.past.packs[i - 1] }
+    let l: Link = if at == 0 { t.links[id] } else { t.past.links[i - 1] }
+    let thin: bool = p.form == THIN
+    Node {
+        text: if thin { Text { at: p.a, len: p.b } } else if p.b == 0 { Text {} } else { extras[p.b - from].text }, next: p.next
+        child: if thin { 0 } else { p.a }, extra: if thin { 0 } else { p.b }, tag: p.tag, kind: kind_of(p.form), style: p.style
+        pos: if at == 0 { t.places[id] } else { t.past.places[i - 1] }, parent: l.parent, key: l.key
+    }
+}
+
+/// True when no node in `from..to` changed since `watch`. It can be false though none did.
+pub fn Tree.is_quiet(t: Tree, from: u32, to: u32) -> bool {
+    if to > t.past.limit || from >= to { return false }
+    for i in from.to_u64() / PAGE..(to.to_u64() - 1) / PAGE + 1 { if t.past.pages[i] != 0 { return false } }
+    true
+}
+
+// Parts of a node.
+
+pub fn Tree.node(t: Tree, id: u32) -> Node {
+    let l: Link = t.link_of(id)
+    Node { pos: t.pos(id), parent: l.parent, key: l.key, ..t.bare(id) }
+}
+
+/// A node without `pos`, `parent` and `key`.
+@inline
+pub fn Tree.bare(t: Tree, id: u32) -> Node {
+    let p: Pack = t.packs[id]
+    let thin: bool = p.form == THIN
+    Node {
+        text: if thin { Text { at: p.a, len: p.b } } else { t.extras[p.b].text }, next: p.next, child: if thin { 0 } else { p.a }
+        extra: if thin { 0 } else { p.b }, tag: p.tag, kind: t.kind(id), style: p.style
+    }
+}
+
+/// `set_node` without `parent`, `key` and `pos`.
+pub fn Tree.set_bare(mut t: Tree, id: u32, n: Node) {
+    if t.child(id) != n.child || t.next(id) != n.next { t.link() }
+    t.touch(id)
+    t.packs[id] = t.pack(n)
+}
+
+pub fn Tree.set_node(mut t: Tree, id: u32, n: Node) {
+    if t.is_loose(id) { t.link() }
+    t.touch(id)
+    t.packs[id] = t.pack(n)
+    t.set_link(id, n.parent, n.key)
+    t.set_pos(id, n.pos)
+}
+
+@inline
+pub fn Tree.text(t: Tree, id: u32) -> Text {
+    let p: Pack = t.packs[id]
+    if p.form == THIN { Text { at: p.a, len: p.b } } else { t.extras[p.b].text }
+}
+
+@inline(always)
+pub fn Tree.next(t: Tree, id: u32) -> u32 { t.packs[id].next }
+
+@inline(always)
+pub fn Tree.child(t: Tree, id: u32) -> u32 {
+    let p: Pack = t.packs[id]
+    if p.form == THIN { 0 } else { p.a }
+}
+
+@inline(always)
+pub fn Tree.extra_id(t: Tree, id: u32) -> u32 {
+    let p: Pack = t.packs[id]
+    if p.form == THIN { 0 } else { p.b }
+}
+
+@inline(always)
+pub fn Tree.kind(t: Tree, id: u32) -> Kind {
+    kind_of(t.packs[id].form)
+}
+
+@inline(always)
+priv fn kind_of(f: u8) -> Kind {
+    if f <= SCALAR { Kind.Scalar } else if f == SEQ { Kind.Seq } else if f == MAP { Kind.Map } else { Kind.Alias }
+}
+
+@inline(always)
+pub fn Tree.tag(t: Tree, id: u32) -> u16 { t.packs[id].tag }
+
+@inline(always)
+pub fn Tree.style(t: Tree, id: u32) -> u8 { t.packs[id].style }
+
+@inline(always)
+pub fn Tree.parent(t: Tree, id: u32) -> u32 { t.link_of(id).parent }
+
+@inline(always)
+pub fn Tree.key(t: Tree, id: u32) -> u32 { t.link_of(id).key }
+
+@inline(always)
+pub fn Tree.pos(t: Tree, id: u32) -> u32 { if id.to_u64() < t.places.len() { t.places[id] } else { NO_POS } }
+
+/// False when no node is an alias or could be a merge key.
+pub fn Tree.may_alias(t: Tree, src: [u8]) -> bool {
+    for i in 1..t.packs.len() {
+        let p: Pack = t.packs[i]
+        if p.form == ALIAS || p.form == SCALAR { return true }
+        if p.form == THIN && p.b == 2 && t.bytes(src, Text { at: p.a, len: 2 }).eq("<<") { return true }
+    }
+    false
+}
+
+/// Moves the text of a scalar out of the node.
+priv fn Tree.widen(mut t: Tree, id: u32) {
+    t.touch(id)
+    let p: Pack = t.packs[id]
+    if p.form != THIN { return }
+    let extra: u32 = 0
+    if p.b > 0 {
+        extra = t.extras.len().to_u32()
+        t.extras.push(Extra { text: Text { at: p.a, len: p.b } })
+    }
+    t.packs[id] = Pack { a: 0, b: extra, form: SCALAR, ..p }
+}
+
+pub fn Tree.set_text(mut t: Tree, id: u32, x: Text) {
+    t.touch(id)
+    let p: Pack = t.packs[id]
+    if p.form == THIN { t.packs[id].a = x.at; t.packs[id].b = x.len; return }
+    if p.b != 0 { t.extras[p.b].text = x; return }
+    if x.len == 0 { return }
+    t.packs[id].b = t.extras.len().to_u32()
+    t.extras.push(Extra { text: x })
+}
+
+@inline(always)
+pub fn Tree.set_next(mut t: Tree, id: u32, x: u32) {
+    // the links come from how it was
+    if id < t.loose_to && id >= t.loose_from { t.link() }
+    t.touch(id)
+    t.packs[id].next = x
+}
+
+@inline
+pub fn Tree.set_child(mut t: Tree, id: u32, x: u32) {
+    if id < t.loose_to && id >= t.loose_from && t.child(id) != x { t.link() }
+    t.touch(id)
+    if t.packs[id].form == THIN { if x == 0 { return }; t.widen(id) }
+    t.packs[id].a = x
+}
+
+pub fn Tree.set_kind(mut t: Tree, id: u32, k: Kind) {
+    if id < t.loose_to && id >= t.loose_from && t.child(id) != 0 { t.link() }
+    t.touch(id)
+    if t.packs[id].form == THIN { if k is .Scalar { return }; t.widen(id) }
+    t.packs[id].form = form_of(k)
+}
+
+@inline(always)
+pub fn Tree.set_tag(mut t: Tree, id: u32, x: u16) { t.touch(id); t.packs[id].tag = x }
+
+@inline(always)
+pub fn Tree.set_style(mut t: Tree, id: u32, x: u8) { t.touch(id); t.packs[id].style = x }
+
+/// Both `parent` and `key`.
+@inline
+pub fn Tree.set_link(mut t: Tree, id: u32, parent: u32, key: u32) {
+    if t.is_loose(id) { t.link() }
+    t.touch(id)
+    t.links[t.slot(id)] = Link { parent: parent, key: key }
+}
+
+@inline
+pub fn Tree.set_parent(mut t: Tree, id: u32, x: u32) {
+    if t.is_loose(id) { t.link() }
+    t.touch(id)
+    t.links[t.slot(id)].parent = x
+}
+
+@inline
+pub fn Tree.set_key(mut t: Tree, id: u32, x: u32) {
+    if t.is_loose(id) { t.link() }
+    t.touch(id)
+    t.links[t.slot(id)].key = x
+}
+
+/// Gives all nodes room for a place.
+pub fn Tree.place(mut t: Tree) {
+    t.placed = true
+    while t.places.len() < t.packs.len() { t.places.push(NO_POS) }
+}
+
+@inline(always)
+pub fn Tree.set_pos(mut t: Tree, id: u32, x: u32) { t.touch(id); if id.to_u64() < t.places.len() { t.places[id] = x } }
 
 /// Makes room for the nodes of a text with `bytes` bytes. On macOS a big list is copied when it grows, so it gets more there.
 /// Room that is never used takes no memory.
 pub fn Tree.expect(mut t: Tree, bytes: u64) {
     let each: u64 = if std.os.target() is .MacOs { 2 } else { 8 }
-    t.nodes.reserve(std.num.min(bytes / each, 1 << 25))
+    t.reserve(std.num.min(bytes / each, 1 << 25))
+}
+
+/// Makes room for `n` more nodes.
+pub fn Tree.reserve(mut t: Tree, n: u64) {
+    t.packs.reserve(n)
+    t.links.reserve(n)
+    t.places.reserve(n)
 }
 
 /// The anchor and comments of a node, all empty when it has none.
 @inline
 pub fn Tree.extra(t: Tree, id: u32) -> Extra {
-    t.extras[t.nodes[id].extra]
+    t.extras[t.extra_id(id)]
 }
 
 pub fn Tree.margin(t: Tree, id: u32) -> Margin { t.margins[t.extra(id).margin] }
@@ -252,16 +764,16 @@ pub fn Tree.set_margin(mut t: Tree, id: u32, m: Margin) {
 pub fn Tree.drop_inner(mut t: Tree, id: u32) {
     let m: Margin = t.margin(id)
     if m.open.len + m.below.len == 0 { return }
-    t.set_margin(id, if t.nodes[id].kind is .Map { Margin { line: m.line } } else { Margin { open: Text {}, below: Text {}, ..m } })
+    t.set_margin(id, if t.kind(id) is .Map { Margin { line: m.line } } else { Margin { open: Text {}, below: Text {}, ..m } })
 }
 
 pub fn Tree.set_extra(mut t: Tree, id: u32, x: Extra) {
-    let at: u32 = t.nodes[id].extra
-    if at != 0 {
-        t.extras[at] = x
-        return
-    }
+    t.touch(id)
+    let e: Extra = Extra { text: t.text(id), ..x }
+    let at: u32 = t.extra_id(id)
+    if at != 0 { t.extras[at] = e; return }
     if x.anchor.len == 0 && x.head.len == 0 && x.line.len == 0 && x.foot.len == 0 && x.origin == 0 && x.margin == 0 { return }
-    t.nodes[id].extra = t.extras.len().to_u32()
-    t.extras.push(x)
+    t.packs[id].b = t.extras.len().to_u32()
+    t.extras.push(e)
+    if t.packs[id].form == THIN { t.packs[id].a = 0; t.packs[id].form = SCALAR }
 }

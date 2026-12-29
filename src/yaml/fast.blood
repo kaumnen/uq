@@ -1,0 +1,379 @@
+/// Simple lines of block collections, read without tokens: `key: value`, `- value`, `- key: value` and `key:`.
+///
+/// Starts and stops between two entries, or stops behind a `key:`. The scanner is put where it would be by then.
+namespace uq.yaml
+
+/// A line with content.
+@derive(Copy)
+priv struct Row {
+    /// where it starts, and its first character that is no space
+    priv from: u64 = 0
+    priv at: u64 = 0
+    priv line: u32 = 0
+    /// line breaks since the text before
+    priv breaks: u32 = 0
+    /// false for the end of the input, comments, tabs and odd line breaks
+    priv ok: bool = false
+}
+
+/// The last token that was read, and the lines where it starts and ends.
+@derive(Copy)
+priv struct Past {
+    priv kind: Tk = .Value
+    priv style: u8 = 0
+    priv start: u64 = 0
+    priv end: u64 = 0
+    priv first: Row = Row {}
+    priv last: Row = Row {}
+}
+
+/// A value that is all on its line, or plain text on some more lines.
+@derive(Copy)
+priv struct Simple {
+    priv ok: bool = false
+    /// 0 for a list or map in brackets, it is in the tree already
+    priv kind: Tk = .Scalar
+    priv style: u8 = 0
+    priv text: Text = Text {}
+    priv end: u64 = 0
+    /// the line it ends on
+    priv last: Row = Row {}
+    /// the line after it
+    priv next: Row = Row {}
+}
+
+@inline
+priv fn skip_spaces(src: [u8], from: u64) -> u64 {
+    let i: u64 = from
+    while i + 16 <= src.len {
+        let v: simd<u8, 16> = std.simd.u8x16.load(src, i)
+        let m: u32 = (v != 0x20u8).bitmask()
+        if m != 0 { return i + m.trailing_zeros().to_u64() }
+        i += 16
+    }
+    while i < src.len && src[i] == ' ' { i += 1 }
+    i
+}
+
+/// 1 or 2 bytes of a line break at `i`, 0 when there is none.
+@inline(always)
+priv fn break_len(src: [u8], i: u64) -> u64 {
+    if i >= src.len { return 0 }
+    if src[i] == '\n' { return 1 }
+    if src[i] == '\r' && at(src, i + 1) == '\n' { 2 } else { 0 }
+}
+
+/// The next line with content after the line break at `i`.
+@inline
+priv fn next_row(src: [u8], i: u64, line: u32) -> Row {
+    let r: Row = Row { line: line }
+    let k: u64 = i
+    loop {
+        let n: u64 = break_len(src, k)
+        if n == 0 { break }
+        r.from = k + n
+        r.line += 1
+        r.breaks += 1
+        k = skip_spaces(src, r.from)
+    }
+    r.at = k
+    let c: u8 = at(src, k)
+    r.ok = r.breaks > 0 && c > ' ' && c != '#' && !(c >= 0x80 && is_break(src, k))
+    r
+}
+
+/// Can plain text start with it, whatever comes next?
+@inline(always)
+priv fn starts_plain(c: u8) -> bool {
+    (c | 0x20) >= 'a' && (c | 0x20) <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '/' || c == '$' || c == '(' || c == '<' || c == '+' || c == '~' || c == '='
+}
+
+/// Text in quotes without escapes from `i` on that ends on the same line. Gives the end of the text, 0 when it is something else.
+@inline
+priv fn plain_quoted(src: [u8], i: u64) -> u64 {
+    let q: u8 = src[i]
+    let (end, _extra): (u64, u64) = quoted_end(src, i + 1, q)
+    if at(src, end) != q || (q == '\'' && at(src, end + 1) == '\'') { 0 } else { end }
+}
+
+@inline(always)
+priv fn text_of(from: u64, to: u64) -> Text { if to == from { Text {} } else { Text { at: from.to_u32(), len: (to - from).to_u32() } } }
+
+@inline(always)
+priv fn quote_style(c: u8) -> u8 { if c == '"' { DOUBLE } else { SINGLE } }
+
+/// Adds a scalar behind `last`.
+@inline
+priv fn Parser.leaf(mut p: Parser, src: [u8], mut t: Tree, text: Text, style: u8, pos: u64, end: u64) -> u32 {
+    let id: u32 = if style != 0 { t.add_leaf(text, TAG_STR, style, pos.to_u32()) }
+        else { t.add_leaf(text, TAG_AUTO, if is_old_value(t.bytes(src, text)) { PLAIN } else { 0 }, pos.to_u32()) }
+    if p.spans { p.set_end(id, end.to_u32()) }
+    id
+}
+
+@inline(always)
+priv fn hang(mut f: Frame, mut t: Tree, id: u32) {
+    if f.last == 0 { t.set_child(f.node, id) } else { t.set_next(f.last, id) }
+    f.last = id
+    f.n += 1
+}
+
+/// The value at `i` on line `row`. Text goes on in lines that are deeper than `indent`.
+priv fn Parser.simple(mut p: Parser, src: [u8], mut t: Tree, i: u64, row: Row, indent: u64) -> Simple {
+    let c: u8 = at(src, i)
+    let x: Simple = Simple { last: row }
+    if starts_plain(c) || (c == '-' || c == '.') && starts_plain(at(src, i + 1)) {
+        let (end, _extra): (u64, u64) = plain_end(src, i, false, false)
+        x.end = end
+        x.text = text_of(i, end)
+    } else if c == '"' || c == '\'' {
+        let end: u64 = plain_quoted(src, i)
+        if end == 0 { return x }
+        x.end = end + 1
+        x.text = text_of(i + 1, end)
+        x.style = quote_style(c)
+    } else if c == '[' || c == '{' {
+        x.end = p.simple_flow(src, mut t, i)
+        if x.end == 0 { return x }
+        x.kind = if c == '[' { .FlowSeqEnd } else { .FlowMapEnd }
+    } else { return x }
+    let stop: u64 = skip_spaces(src, x.end)
+    if break_len(src, stop) == 0 { return x }
+    x.next = next_row(src, stop, row.line)
+    if x.next.ok && x.next.at - x.next.from >= indent && x.kind == Tk.Scalar && x.style == 0 { return p.long_text(src, mut t, x, indent) }
+    x.ok = x.next.ok
+    x
+}
+
+/// Plain text on more than one line, `x` has the first.
+priv fn Parser.long_text(p: Parser, src: [u8], mut t: Tree, first: Simple, indent: u64) -> Simple {
+    let x: Simple = first
+    let from: u64 = t.side.len()
+    t.side.push_bytes(src[x.text.at.to_u64()..x.end])
+    while x.next.ok && x.next.at - x.next.from >= indent {
+        let row: Row = x.next
+        let (end, _extra): (u64, u64) = plain_end(src, row.at, false, false)
+        let stop: u64 = skip_spaces(src, end)
+        if end == row.at || break_len(src, stop) == 0 { t.side.truncate(from); return x }
+        if row.breaks == 1 { t.side.push_byte(' ') } else { for _ in 1..row.breaks { t.side.push_byte('\n') } }
+        t.side.push_bytes(src[row.at..end])
+        x.end = end
+        x.last = row
+        x.next = next_row(src, stop, row.line)
+    }
+    x.ok = x.next.ok
+    if !x.ok { t.side.truncate(from) }
+    x.text = Text { at: from.to_u32() | SIDE, len: (t.side.len() - from).to_u32() }
+    x
+}
+
+/// `[a, b]` or `{a: b}` on one line with nothing but scalars in it. Gives where it ends, 0 and no nodes for all others.
+priv fn Parser.simple_flow(mut p: Parser, src: [u8], mut t: Tree, from: u64) -> u64 {
+    let map: bool = src[from] == '{'
+    let close: u8 = if map { '}' } else { ']' }
+    let id: u32 = t.add_bare(Node { kind: if map { Kind.Map } else { Kind.Seq }, style: FLOW, tag: if map { TAG_MAP } else { TAG_SEQ }, pos: from.to_u32() })
+    if p.spans { p.set_end(id, 0) }
+    let f: Frame = Frame { node: id, map: map, block: false }
+    let i: u64 = skip_spaces(src, from + 1)
+    if at(src, i) != close {
+        loop {
+            // a key or an item, then the value
+            let c: u8 = at(src, i)
+            let end: u64 = 0
+            if starts_plain(c) {
+                let (e, _extra): (u64, u64) = plain_end(src, i, true, false)
+                end = e
+                let k: u32 = p.leaf(src, mut t, text_of(i, end), 0, i, end)
+                hang(mut f, mut t, k)
+            } else if c == '"' || c == '\'' {
+                end = plain_quoted(src, i)
+                if end == 0 { return p.no_flow(mut t, id) }
+                let k: u32 = p.leaf(src, mut t, text_of(i + 1, end), quote_style(c), i, end + 1)
+                hang(mut f, mut t, k)
+                end += 1
+            } else { return p.no_flow(mut t, id) }
+            if map && f.n % 2 == 1 {
+                if at(src, end) != ':' || at(src, end + 1) != ' ' { return p.no_flow(mut t, id) }
+                i = skip_spaces(src, end + 1)
+                continue
+            }
+            i = skip_spaces(src, end)
+            if at(src, i) == close { break }
+            if at(src, i) != ',' { return p.no_flow(mut t, id) }
+            i = skip_spaces(src, i + 1)
+        }
+    }
+    if p.spans { p.set_end(id, i.to_u32() + 1) }
+    i + 1
+}
+
+@cold
+priv fn Parser.no_flow(mut p: Parser, mut t: Tree, id: u32) -> u64 { p.drop_from(mut t, id); 0 }
+
+@inline
+priv fn Parser.drop_from(mut p: Parser, mut t: Tree, id: u32) {
+    t.drop_from(id)
+    if p.spans { p.ends.truncate((id - p.ends_from).to_u64()) }
+}
+
+/// Reads simple lines from the next token on, which `peek` has found. False when there is none.
+pub fn Parser.fast(mut p: Parser, src: [u8], mut t: Tree) -> bool {
+    if p.slow || p.state == State.MapKey && p.tokens[p.head].kind != Tk.Key || p.state != State.MapKey && p.tokens[p.head].kind != Tk.Entry { return false }
+    if (p.head_note.len | p.line_note.len | p.foot_note.len | p.stem_note.len) != 0 { return false }
+    let tok: Mark = p.tokens[p.head].start
+    let row: Row = Row { at: tok.pos.to_u64(), line: tok.line, ok: true }
+    row.from = row.at + 1 - tok.col.to_u64()
+    let f: Frame = p.frames[p.frames.len() - 1]
+    if f.col != tok.col.to_u32() || row.from == 0 || src[row.from - 1] != '\n' || skip_spaces(src, row.from) != row.at { return false }
+    let past: Past = Past {}
+    // a `key:` came before that has no value yet
+    let open: bool = false
+    let some: bool = false
+    loop {
+        let col: u32 = (row.at - row.from).to_u32() + 1
+        // where the key or the item starts
+        let i: u64 = row.at
+        let dash: bool = src[i] == '-'
+        if dash {
+            if at(src, i + 1) != ' ' { break }
+            i = skip_spaces(src, i + 2)
+        }
+        let c: u8 = at(src, i)
+        let colon: u64 = 0
+        let key: Text = Text {}
+        if starts_plain(c) {
+            let (end, _extra): (u64, u64) = plain_end(src, i, false, false)
+            if at(src, end) == ':' { colon = end; key = text_of(i, end) }
+        } else if c == '"' || c == '\'' {
+            let end: u64 = plain_quoted(src, i)
+            if end != 0 && at(src, end + 1) == ':' && is_blank0(src, end + 2) { colon = end + 1; key = text_of(i + 1, end) }
+        }
+        if colon == 0 && !dash { break }
+        // the collection it belongs to: `open` starts a new one, others end
+        let new: bool = open && (col > f.col || dash && col == f.col)
+        let up: u64 = p.frames.len() - 1
+        if !new {
+            if !open && col == f.col && f.map == !dash { } else {
+                p.frames[up] = f
+                while up > 0 && (p.frames[up].col > col || p.frames[up].col == col && p.frames[up].plain && !dash) { up -= 1 }
+                if p.frames[up].col != col || p.frames[up].map == dash { break }
+            }
+        } else if up > MOST_FAST { break }
+        // the value, or the whole item
+        let v: Simple = Simple {}
+        let id: u32 = t.len().to_u32()
+        // nodes of a list or map in brackets come after all others
+        let again: bool = false
+        if colon == 0 {
+            v = p.simple(src, mut t, i, row, col.to_u64())
+            again = v.kind != Tk.Scalar && (open || up + 1 != p.frames.len())
+            if !v.ok || again { p.drop_from(mut t, id) }
+            if !v.ok { break }
+        } else if at(src, colon + 1) == ' ' && at(src, skip_spaces(src, colon + 1)) == '#' { break }
+        some = true
+        if open && !new {
+            // the key before has no value
+            id = t.add_leaf(Text {}, TAG_AUTO, 0, past.end.to_u32())
+            if p.spans { p.set_end(id, past.end.to_u32()) }
+            hang(mut f, mut t, id)
+        }
+        if !new && up + 1 != p.frames.len() {
+            p.frames[p.frames.len() - 1] = f
+            while p.frames.len() > up + 1 { p.pop_state(); p.close(mut t, Text {}, Text {}) }
+            f = p.frames[up]
+        }
+        if new { p.down(mut t, mut f, dash, row.at, col, dash && col == f.col) }
+        open = false
+        if colon == 0 {
+            if v.kind == Tk.Scalar { id = p.leaf(src, mut t, v.text, v.style, i, v.end) }
+            else if again { id = t.len().to_u32(); p.simple_flow(src, mut t, i) }
+            hang(mut f, mut t, id)
+        } else {
+            if dash { p.down(mut t, mut f, false, i, (i - row.from).to_u32() + 1, false) }
+            id = p.leaf(src, mut t, key, if c == '"' || c == '\'' { quote_style(c) } else { 0 }, i, colon)
+            hang(mut f, mut t, id)
+            f.old_key = f.key
+            f.key = id
+            past = Past { start: colon, end: colon + 1, first: row, last: row }
+            let at_value: u64 = skip_spaces(src, colon + 1)
+            if break_len(src, at_value) > 0 {
+                row = next_row(src, at_value, row.line)
+                open = true
+                if !row.ok { break }
+                continue
+            }
+            id = t.len().to_u32()
+            v = p.simple(src, mut t, at_value, row, f.col.to_u64())
+            if !v.ok {
+                p.drop_from(mut t, id)
+                open = true
+                break
+            }
+            if v.kind == Tk.Scalar { id = p.leaf(src, mut t, v.text, v.style, at_value, v.end) }
+            hang(mut f, mut t, id)
+            i = at_value
+        }
+        past = Past { kind: v.kind, style: v.style, start: if v.kind == Tk.Scalar { i } else { v.end - 1 }, end: v.end, first: row, last: v.last }
+        row = v.next
+    }
+    if !some { return false }
+    p.frames[p.frames.len() - 1] = f
+    p.resume(src, past, row, open)
+    true
+}
+
+/// Block collections in each other that are read here.
+priv const MOST_FAST: u64 = 5000
+
+/// Opens a block collection in `f`, which is it then.
+@inline
+priv fn Parser.down(mut p: Parser, mut t: Tree, mut f: Frame, seq: bool, pos: u64, col: u32, plain: bool) {
+    let id: u32 = t.add_bare(Node { kind: if seq { Kind.Seq } else { Kind.Map }, tag: if seq { TAG_SEQ } else { TAG_MAP }, pos: pos.to_u32() })
+    if p.spans { p.set_end(id, 0) }
+    hang(mut f, mut t, id)
+    p.frames[p.frames.len() - 1] = f
+    f = Frame { node: id, map: !seq, block: true, col: col, plain: plain }
+    p.frames.push(f)
+    p.states.push(p.state)
+    p.state = if !seq { .MapKey } else if plain { .IndentlessEntry } else { .SeqEntry }
+}
+
+/// The column of `i` on a line that starts at `from`.
+priv fn col_of(src: [u8], from: u64, i: u64) -> i32 {
+    let n: u64 = i - from
+    for k in from..i { if src[k] & 0xc0 == 0x80 { n -= 1 } }
+    n.to_i32() + 1
+}
+
+/// Puts the scanner behind the token `x`. With `open` that is a colon and its value comes next.
+priv fn Parser.resume(mut p: Parser, src: [u8], x: Past, row: Row, open: bool) {
+    let start: Mark = Mark { pos: x.start.to_u32(), line: x.first.line, col: col_of(src, x.first.from, x.start) }
+    let tok: Token = Token { kind: x.kind, style: x.style, start: start, end: x.end.to_u32(), end_line: x.last.line }
+    p.tokens.clear()
+    p.tokens.push(tok)
+    p.head = 1
+    p.ready = false
+    p.flow = 0
+    p.keys.clear()
+    p.key = SimpleKey {}
+    p.key_maybe = false
+    if p.spans { while p.marks.len() > 0 && p.marks[p.marks.len() - 1].at > start.pos { p.marks.truncate(p.marks.len() - 1) } }
+    p.notes.clear()
+    p.note_head = 0
+    p.breaks.clear()
+    if p.directives.len() == 0 { p.buf.clear() }
+    p.indents.clear()
+    p.indent = -1
+    for i in 0..p.frames.len() {
+        if p.frames[i].plain { continue }
+        p.indents.push(p.indent)
+        p.indent = p.frames[i].col.to_i32()
+    }
+    // plain text ends at the start of what comes next
+    p.key_ok = x.kind == Tk.Scalar && x.style == 0
+    p.pos = if p.key_ok { row.at } else { x.end }
+    p.line = if p.key_ok { row.line } else { x.last.line }
+    p.newlines = if p.key_ok { row.breaks } else { 0 }
+    p.base = if p.key_ok { row.from } else { p.pos - (col_of(src, x.last.from, p.pos) - 1).to_u64() }
+    if open { p.state = .ValueNode; p.value_end = x.end.to_u32() }
+}

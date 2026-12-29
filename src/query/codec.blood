@@ -18,13 +18,14 @@ pub struct How {
 pub fn Eval.write(mut e: Eval, id: u32, how: How, mut out: std.bytes.Bytes)
     needs { std.sys.Env } fails { Bad, Unsupported } {
     if how.format == Format.Yaml { return e.write_yaml(id, how, mut out)? }
+    if how.format != Format.Json { e.t.link() }
     if how.format == Format.Kyaml { return e.write_kyaml(id, how, mut out) }
     if how.format == Format.Props { put_raw_lead(mut out, e.text(e.origin(id).lead)) }
     match how.format {
         .Json | .Jsonc => if !(e.kind(id) is .Scalar && how.unwrap) {
             let from: u64 = out.len()
             // a single value has no comments, only when it is the whole document
-            let single: bool = e.kind(id) is .Scalar && (e.t.nodes[id].parent != 0 || e.origin(id).line == 0)
+            let single: bool = e.kind(id) is .Scalar && (e.t.top(id) != id || e.origin(id).line == 0)
             if how.format == Format.Json || single { json.emit(e.t, e.src.view_of(), id, how.indent, mut out)? }
             else { json.emit_notes(e.t, e.src.view_of(), id, how.indent, mut out)? }
             if how.colors { add_colors(mut out, from, how.format) }
@@ -107,13 +108,24 @@ priv fn add_colors(mut out: std.bytes.Bytes, from: u64, format: Format, value: b
 /// Reads the first document in `x`, none when there is nothing. `first` is false for more input of `eval-all`.
 pub fn Eval.read(mut e: Eval, format: Format, x: yaml.Text, first: bool) -> Option<u32>
     needs { std.sys.Env } fails { Bad, Unsupported } {
+    let root: Option<u32> = e.read_bare(format, x, first)?
+    e.t.link()
+    root
+}
+
+/// `read` for nodes that may stay without links.
+pub fn Eval.read_bare(mut e: Eval, format: Format, x: yaml.Text, first: bool) -> Option<u32>
+    needs { std.sys.Env } fails { Bad, Unsupported } {
+    match format {
+        .Csv => return e.read_csv(x, e.opts.comma, e.opts.csv_parse)?
+        .Tsv => return e.read_csv(x, '\t', e.opts.tsv_parse)?
+        .Xml => return .Some(e.read_xml(x)?)
+        .Props => return e.read_props(x, e.opts.props_brackets)?
+        _ => {}
+    }
     let b: Vec<u8> = e.text(x).to_vec()
     match format {
         .Yaml | .Kyaml => return e.read_yaml(b, !first)?
-        .Props => return e.read_props(b, e.opts.props_brackets)?
-        .Csv => return e.read_csv(x, b, e.opts.comma, e.opts.csv_parse)?
-        .Tsv => return e.read_csv(x, b, '\t', e.opts.tsv_parse)?
-        .Xml => return .Some(xml.read(e.src.view_of(), b, x.at, e.opts.xml, mut e.t)?)
         .Lua => return .Some(e.read_lua(b)?)
         .Hcl => return .Some(e.read_hcl(x, move b)?)
         .Nested => return e.read_nested(b, x.at)?
@@ -124,6 +136,18 @@ pub fn Eval.read(mut e: Eval, format: Format, x: yaml.Text, first: bool) -> Opti
     if format == Format.Uri { read_uri(b, mut out)? } else { read_base64(b, format == Format.Base64Url, mut out)? }
     let text: yaml.Text = e.t.keep(out.view_of())
     .Some(e.t.add(yaml.Node { tag: if e.text(text).eq("<<") { yaml.TAG_MERGE } else { yaml.TAG_STR }, text: text }))
+}
+
+/// The nodes have no links.
+priv fn Eval.read_xml(mut e: Eval, x: yaml.Text) -> u32 fails { Bad, Unsupported } {
+    // the side buffer grows, so what is in there has to be copied
+    let copy: Vec<u8> = if x.at & yaml.SIDE == 0 { [] } else { e.text(x).to_vec() }
+    let b: [u8] = if x.at & yaml.SIDE == 0 { e.src.view_range(x.at.to_u64(), x.at.to_u64() + x.len.to_u64()) } else { copy.view_of() }
+    let side: u64 = e.t.side.len()
+    let root: u32 = xml.read(e.src.view_of(), b, x.at, e.opts.xml, mut e.t)?
+    // a text with entities is in the side buffer
+    e.tame = !contains(b, "<<") && !contains(e.t.side.view_range(side, e.t.side.len()), "<<")
+    root
 }
 
 pub fn Eval.read_nested(mut e: Eval, b: [u8], at: u32) -> Option<u32> fails { Bad } {
@@ -166,10 +190,10 @@ priv fn Eval.decode(mut e: Eval, id: u32, x: Exp, first: bool) -> u32 needs { Wo
         let key: yaml.Text = e.place_name(id)
         e.decoded.push(Decoded { key: key, node: id, sure: e.scope.vars == Vars.Ours })
     }
-    let .Some(new) = e.read(x.format, e.t.nodes[id].text, first || !e.opts.together)? else { fail Bad { msg: "there is nothing in it" } }
-    let old: yaml.Node = e.t.nodes[id]
-    e.t.nodes[new].parent = old.parent
-    e.t.nodes[new].key = if old.key == yaml.IS_KEY { 0 } else { old.key }
+    let .Some(new) = e.read(x.format, e.t.text(id), first || !e.opts.together)? else { fail Bad { msg: "there is nothing in it" } }
+    let old: yaml.Node = e.t.node(id)
+    e.t.set_parent(new, old.parent)
+    e.t.set_key(new, if old.key == yaml.IS_KEY { 0 } else { old.key })
     new
 }
 
@@ -233,7 +257,7 @@ pub fn Eval.leave_scope(mut e: Eval, c: Ctx, x: Exp, mark: u64) {
 /// The name for the place of a node, a key and its value have different ones.
 priv fn Eval.place_name(mut e: Eval, id: u32) -> yaml.Text {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    let key: u32 = e.t.nodes[id].key
+    let key: u32 = e.t.key(id)
     if key == yaml.IS_KEY {
         b.push_str("key-")
         b.push_bytes(e.value(id))

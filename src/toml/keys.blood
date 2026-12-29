@@ -1,0 +1,148 @@
+/// Finds the keys of tables that the reader still adds to.
+namespace uq.toml
+
+/// Tables with this many keys get an index.
+priv const FEW: u64 = 16
+
+/// A key and the table it is in.
+@derive(Copy)
+priv struct Slot {
+    priv map: u32 = 0
+    priv key: u32 = 0
+}
+
+/// `Slot.map` of a key that is gone.
+priv const GONE: u32 = 0xffff_ffff
+
+pub struct Keys {
+    /// by the hash of table and key
+    priv slots: Vec<Slot> = []
+    priv used: u64 = 0
+    /// the last child of tables that are in `slots`, for lists one of the last
+    priv ends: Map<u32, u32>
+}
+
+pub fn Keys.new() -> Keys { Keys { ends: Map.new() } }
+
+/// Where a key is in a table, or what it can go behind.
+pub fn Keys.find(mut x: Keys, t: uq.yaml.Tree, src: [u8], map: u32, key: uq.yaml.Text) -> uq.yaml.Found {
+    let last: u32 = x.end_of(map)
+    if last != 0 { return uq.yaml.Found { key: x.slots[x.slot(t, src, map, key)].key, last: last } }
+    let f: uq.yaml.Found = uq.yaml.Found { key: t.child(map) }
+    let n: u64 = 0
+    while f.key != 0 {
+        if same_text(t, src, t.text(f.key), key) { return f }
+        f.last = t.next(f.key)
+        f.key = t.next(f.last)
+        n += 1
+    }
+    if n >= FEW { x.index(t, src, map, f.last) }
+    f
+}
+
+/// Remembers all keys of a table.
+pub fn Keys.index(mut x: Keys, t: uq.yaml.Tree, src: [u8], map: u32, last: u32) {
+    let k: u32 = t.child(map)
+    while k != 0 { x.insert(t, src, map, k); k = t.next(t.next(k)) }
+    x.ends.insert(map, last)
+}
+
+/// Adds a pair behind `last`, 0 when the table is empty.
+pub fn Keys.add(mut x: Keys, mut t: uq.yaml.Tree, src: [u8], map: u32, last: u32, key: uq.yaml.Text, value: u32) {
+    let tag: u16 = if key.len == 2 && t.bytes(src, key).eq("<<") { uq.yaml.TAG_MERGE } else { uq.yaml.TAG_STR }
+    let id: u32 = t.add_leaf(key, tag, 0, uq.yaml.NO_POS)
+    t.set_next(id, value)
+    t.set_next(value, 0)
+    if last == 0 { t.set_child(map, id) } else { t.set_next(last, id) }
+    if x.end_of(map) != 0 {
+        x.insert(t, src, map, id)
+        x.ends.insert(map, value)
+    }
+}
+
+/// The last child when it is known, or 0.
+@inline
+pub fn Keys.end_of(x: Keys, id: u32) -> u32 { if x.ends.len() == 0 { 0 } else { x.ends.lookup(id) ?? 0 } }
+
+pub fn Keys.set_end(mut x: Keys, id: u32, last: u32) { x.ends.insert(id, last) }
+
+/// To call before a node gets other content.
+pub fn Keys.forget(mut x: Keys, t: uq.yaml.Tree, src: [u8], id: u32) {
+    if x.end_of(id) == 0 { return }
+    x.ends.insert(id, 0)
+    if !is_map(t, id) { return }
+    let k: u32 = t.child(id)
+    while k != 0 {
+        let at: u64 = x.slot(t, src, id, t.text(k))
+        if x.slots[at].key != 0 { x.slots[at].map = GONE }
+        k = t.next(t.next(k))
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn same_text(t: uq.yaml.Tree, src: [u8], a: uq.yaml.Text, b: uq.yaml.Text) -> bool {
+    if a.len != b.len { return false }
+    let n: u64 = a.len.to_u64()
+    let p: u64 = a.at.to_u64()
+    let q: u64 = b.at.to_u64()
+    if n - 1 > 15 || p + 16 > src.len || q + 16 > src.len { return p == q || same_long(t, src, a, b) }
+    // both ends, they overlap
+    if n < 8 { return (std.bytes.load_u64_le(src, p) ^ std.bytes.load_u64_le(src, q)) << (64 - n * 8) == 0 }
+    std.bytes.load_u64_le(src, p) == std.bytes.load_u64_le(src, q) && std.bytes.load_u64_le(src, p + n - 8) == std.bytes.load_u64_le(src, q + n - 8)
+}
+
+@inline(never)
+priv fn same_long(t: uq.yaml.Tree, src: [u8], a: uq.yaml.Text, b: uq.yaml.Text) -> bool { t.bytes(src, a).eq(t.bytes(src, b)) }
+
+/// Where a key is, or where it can go.
+pub fn Keys.slot(x: Keys, t: uq.yaml.Tree, src: [u8], map: u32, key: uq.yaml.Text) -> u64 {
+    let mask: u64 = x.slots.len() - 1
+    let at: u64 = std.hash.xxh64(t.bytes(src, key), map.to_u64()) & mask
+    while x.slots[at].key != 0 {
+        if x.slots[at].map == map && same_text(t, src, t.text(x.slots[at].key), key) { break }
+        at = (at + 1) & mask
+    }
+    at
+}
+
+pub fn Keys.insert(mut x: Keys, t: uq.yaml.Tree, src: [u8], map: u32, key: u32) {
+    if x.used * 2 >= x.slots.len() {
+        let old: Vec<Slot> = std.mem.take(mut x.slots)
+        x.slots = std.Vec.filled(std.num.max(old.len() * 2, 1024), Slot {})
+        x.used = 0
+        for i in 0..old.len() {
+            if old[i].key == 0 || old[i].map == GONE { continue }
+            let at: u64 = x.slot(t, src, old[i].map, t.text(old[i].key))
+            x.slots[at] = old[i]
+            x.used += 1
+        }
+    }
+    let at: u64 = x.slot(t, src, map, t.text(key))
+    if x.slots[at].key == 0 { x.used += 1 }
+    x.slots[at] = Slot { map: map, key: key }
+}
+
+/// A number that is another one for most other keys: all of a short key, and both ends of a long one.
+@inline
+@overflow(wrap)
+priv fn mark_of(b: [u8]) -> u64 {
+    if b.len >= 8 { return long_mark(std.bytes.load_u64_le(b, 0), std.bytes.load_u64_le(b, b.len - 8), b.len) }
+    let x: u64 = 0
+    for i in 0..b.len { x |= b[i].to_u64() << (i * 8) }
+    x
+}
+
+/// The same for a key of the input that has 8 more bytes behind its start.
+@inline(always)
+@overflow(wrap)
+priv fn mark_at(src: [u8], at: u64, len: u64) -> u64 {
+    let x: u64 = std.bytes.load_u64_le(src, at)
+    if len < 8 { x & ((1u64 << (len * 8)) - 1) } else { long_mark(x, std.bytes.load_u64_le(src, at + len - 8), len) }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn long_mark(first: u64, last: u64, len: u64) -> u64 {
+    if len == 8 { first } else { first ^ last * 0x100_0000_01b3 ^ len }
+}

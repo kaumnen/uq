@@ -14,66 +14,170 @@ priv struct Open {
 pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, indent: u32, mut out: std.bytes.Bytes)
     fails { uq.Bad, uq.Unsupported } {
     let from: u64 = out.len()
-    try { walk(t, src, id, indent.to_u64(), mut out)? } catch {
+    let w: Walk = Walk.new(id, indent)
+    try { let _: bool = w.run(t, src, mut out, 0xffff_ffff_ffff)? } catch {
         uq.Bad { msg } => { out.truncate(from); fail uq.Bad { msg } }
         uq.Unsupported { what } => { out.truncate(from); fail uq.Unsupported { what } }
     }
     out.push_byte('\n')
 }
 
-priv fn walk(t: uq.yaml.Tree, src: [u8], root: u32, indent: u64, mut out: std.bytes.Bytes)
+/// What `Walk.run` does next.
+@derive(Copy)
+priv enum Step { Value, Key, First, After }
+
+/// Prints piece by piece.
+pub struct Walk {
+    priv stack: Vec<Open> = []
+    /// the node that comes next
+    priv id: u32
+    priv step: Step = .Value
+    priv indent: u64
+}
+
+pub fn Walk.new(id: u32, indent: u32) -> Walk { Walk { id: id, indent: indent.to_u64() } }
+
+/// The output is filled in blocks of this size, longer strings go around them.
+priv const BLOCK: u64 = 4096
+
+/// Prints until all but the last line break is done, or false when there are `enough` bytes in the output.
+pub fn Walk.run(mut w: Walk, t: uq.yaml.Tree, src: [u8], mut out: std.bytes.Bytes, enough: u64) -> bool
     fails { uq.Bad, uq.Unsupported } {
-    let stack: Vec<Open> = []
-    let id: u32 = root
+    let id: u32 = w.id
+    let step: Step = w.step
+    let indent: u64 = w.indent
+    let side: [u8] = t.side.view_of()
     loop {
-        while t.nodes[id].kind is .Alias { id = t.nodes[id].child }
-        let n: uq.yaml.Node = t.nodes[id]
-        let first: bool = false
-        if n.kind is .Scalar {
-            // node 0 is an alias to nothing, it prints as null
-            scalar(t, src, n, mut out)?
-        } else {
-            let map: bool = n.kind is .Map
-            out.push_byte(if map { '{' } else { '[' })
-            if n.child != 0 {
-                if stack.len() == MAX_DEPTH { fail uq.Unsupported { what: "JSON nested deeper than 10,000 levels" } }
-                stack.push(Open { next: n.child, map: map })
-                first = true
-            } else { out.push_byte(if map { '}' } else { ']' }) }
-        }
+        let from: u64 = out.len()
+        if from >= enough { w.id = id; w.step = step; return false }
+        let size: u64 = BLOCK + indent * (w.stack.len() + 1)
+        out.resize(from + size, 0)
+        let to: [u8] = out.slice_mut(from, from + size)
+        let at: u64 = 0
+        let odd: bool = false
         loop {
-            let depth: u64 = stack.len()
-            if depth == 0 { return }
-            let o: Open = stack[depth - 1]
-            if o.next == 0 {
-                stack.truncate(depth - 1)
-                if indent > 0 { new_line(mut out, indent * (depth - 1)) }
-                out.push_byte(if o.map { '}' } else { ']' })
-                continue
+            let depth: u64 = w.stack.len()
+            // the longest thing without a text: a comma, a line break, the indentation
+            if at + indent * depth + 80 > size { break }
+            if step is .Value {
+                let n: uq.yaml.Node = t.bare(id)
+                if n.kind is .Alias { id = n.child; continue }
+                if n.kind is .Scalar {
+                    let end: u64 = put_scalar(if n.text.at & uq.yaml.SIDE == 0 { src } else { side }, n, mut to, at)
+                    if end == 0 { odd = true; break }
+                    at = end
+                    step = .After
+                    continue
+                } else {
+                    let map: bool = n.kind is .Map
+                    to[at] = if map { '{' } else { '[' }
+                    at += 1
+                    if n.child != 0 {
+                        if depth == MAX_DEPTH { out.truncate(from); fail uq.Unsupported { what: "JSON nested deeper than 10,000 levels" } }
+                        w.stack.push(Open { next: n.child, map: map })
+                        step = .First
+                        continue
+                    }
+                    to[at] = if map { '}' } else { ']' }
+                    at += 1
+                    step = .After
+                }
             }
-            if !first { out.push_byte(',') }
-            if indent > 0 { new_line(mut out, indent * depth) }
-            id = o.next
-            if o.map {
-                push_text(mut out, t, src, t.nodes[id].text)
-                out.push_byte(':')
-                if indent > 0 { out.push_byte(' ') }
-                id = t.nodes[id].next
+            if !(step is .Key) {
+                if depth == 0 { out.truncate(from + at); return true }
+                let o: Open = w.stack[depth - 1]
+                if o.next == 0 {
+                    w.stack.truncate(depth - 1)
+                    if indent > 0 { at = put_line(mut to, at, indent * (depth - 1)) }
+                    to[at] = if o.map { '}' } else { ']' }
+                    at += 1
+                    continue
+                }
+                if step is .After { to[at] = ','; at += 1 }
+                if indent > 0 { at = put_line(mut to, at, indent * depth) }
+                id = o.next
+                if !o.map { w.stack[depth - 1].next = t.next(id); step = .Value; continue }
+                step = .Key
             }
-            stack[depth - 1].next = t.nodes[id].next
-            break
+            let x: uq.yaml.Text = t.text(id)
+            let end: u64 = put_text(if x.at & uq.yaml.SIDE == 0 { src } else { side }, x, mut to, at)
+            if end == 0 { odd = true; break }
+            to[end] = ':'
+            at = end + 1
+            if indent > 0 { to[at] = ' '; at += 1 }
+            id = t.next(id)
+            w.stack[depth - 1].next = t.next(id)
+            step = .Value
+        }
+        out.truncate(from + at)
+        if !odd { continue }
+        if step is .Key {
+            push_text(mut out, t, src, t.text(id))
+            out.push_byte(':')
+            if indent > 0 { out.push_byte(' ') }
+            id = t.next(id)
+            let top: u64 = w.stack.len() - 1
+            w.stack[top].next = t.next(id)
+            step = .Value
+        } else {
+            scalar(t, src, t.bare(id), mut out)?
+            step = .After
         }
     }
 }
 
 priv const BLANK: str = "\n                                                                "
 
-@inline
-priv fn new_line(mut out: std.bytes.Bytes, spaces: u64) {
+/// A line break and `spaces`. It writes up to 32 bytes more than that.
+@inline(always)
+priv fn put_line(mut to: [u8], at: u64, spaces: u64) -> u64 {
     let b: [u8] = BLANK
-    let n: u64 = std.num.min(spaces, b.len - 1)
-    out.push_bytes(b[0..n + 1])
-    while n < spaces { out.push_byte(' '); n += 1 }
+    std.simd.u8x32.store(std.simd.u8x32.load(b, 0), mut to, at)
+    let n: u64 = 32
+    while n <= spaces { std.simd.u8x32.store(std.simd.u8x32.load(b, 1), mut to, at + n); n += 32 }
+    at + spaces + 1
+}
+
+/// Copies `len` bytes and up to 31 more, or gives false because it is too close to an end.
+@inline(always)
+priv fn put_bytes(b: [u8], from: u64, len: u64, mut to: [u8], at: u64) -> bool {
+    if from + len + 32 > b.len || at + len + 40 > to.len { return false }
+    let i: u64 = 0
+    while i < len { std.simd.u8x32.store(std.simd.u8x32.load(b, from + i), mut to, at + i); i += 32 }
+    true
+}
+
+/// A string that needs no escapes. Gives where it ends, 0 when something is in the way.
+@inline(always)
+priv fn put_text(b: [u8], x: uq.yaml.Text, mut to: [u8], at: u64) -> u64 {
+    let from: u64 = (x.at & 0x7fff_ffff).to_u64()
+    let len: u64 = x.len.to_u64()
+    if from + len + 32 > b.len || at + len + 40 > to.len { return 0 }
+    to[at] = '"'
+    let i: u64 = 0
+    while i < len {
+        let v: simd<u8, 32> = std.simd.u8x32.load(b, from + i)
+        std.simd.u8x32.store(v, mut to, at + 1 + i)
+        let m: u32 = ((v < 0x20u8) | (v >= 0x80u8) | (v == '"') | (v == '\\')).bitmask()
+        if m != 0 && i + m.trailing_zeros().to_u64() < len { return 0 }
+        i += 32
+    }
+    to[at + 1 + len] = '"'
+    at + len + 2
+}
+
+/// `scalar` for the usual ones. Gives where it ends, 0 when it is something else.
+@inline(always)
+priv fn put_scalar(b: [u8], n: uq.yaml.Node, mut to: [u8], at: u64) -> u64 {
+    if n.tag == uq.yaml.TAG_STR { return put_text(b, n.text, mut to, at) }
+    let from: u64 = (n.text.at & 0x7fff_ffff).to_u64()
+    let len: u64 = n.text.len.to_u64()
+    let v: [u8] = b[from..from + len]
+    let tag: u16 = if n.tag == uq.yaml.TAG_AUTO { uq.yaml.resolve(v) } else { n.tag }
+    if tag == uq.yaml.TAG_STR { return put_text(b, n.text, mut to, at) }
+    let same: bool = if tag == uq.yaml.TAG_INT { is_plain_int(v) } else if tag == uq.yaml.TAG_BOOL { v.eq("true") || v.eq("false") }
+        else if tag == uq.yaml.TAG_NULL { v.eq("null") } else { tag == uq.yaml.TAG_FLOAT && len < 30 && is_json_float(v) && !has_exponent(v) }
+    if same && put_bytes(b, from, len, mut to, at) { at + len } else { 0 }
 }
 
 @inline
@@ -128,7 +232,7 @@ priv fn guess_tag(v: [u8]) -> u16 fails { uq.Unsupported } {
         _ => ?
     }
     let .Some(id) = root else { return if lead.text.len() > 0 { uq.yaml.TAG_NULL } else { uq.yaml.TAG_STR } }
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.bare(id)
     if n.kind is .Scalar && n.tag == uq.yaml.TAG_AUTO { uq.yaml.resolve(t.bytes(v, n.text)) } else { n.tag }
 }
 
@@ -182,6 +286,11 @@ priv fn float(v: [u8], mut out: std.bytes.Bytes) fails { uq.Bad } {
 priv fn bad_value(v: [u8], kind: str) -> uq.Bad {
     let s: str = std.text.from_utf8_lossy(v)
     uq.Bad { msg: "cannot write '$s' as a JSON $kind" }
+}
+
+priv fn has_exponent(b: [u8]) -> bool {
+    for c in b { if c | 0x20 == 'e' { return true } }
+    false
 }
 
 /// A JSON number with a point or an exponent.

@@ -35,7 +35,7 @@ priv fn Eval.attr(mut e: Eval, id: u32, x: Exp) -> yaml.Text {
         .Tag => e.tag_text(id)
         .Anchor => e.t.extra(id).anchor
         // of any node
-        .Alias => e.t.nodes[id].text
+        .Alias => e.t.text(id)
         .FileName => {
             let o: yaml.Origin = e.home(id)
             if o.name.len > 0 { return o.name }
@@ -45,7 +45,7 @@ priv fn Eval.attr(mut e: Eval, id: u32, x: Exp) -> yaml.Text {
             let name: str = match e.kind(id) { .Map => "map", .Seq => "seq", .Scalar => "scalar", .Alias => "alias" }
             e.t.keep(name)
         }
-        _ => e.t.keep(style_name(e.t.nodes[id].style & yaml.LOOK))
+        _ => e.t.keep(style_name(e.t.style(id) & yaml.LOOK))
     }
 }
 
@@ -82,7 +82,7 @@ priv fn op_assign_attr(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails
     if x.op == Op.AssignComment { l = run(mut e, c.writing(), x.lhs)? }
     if !x.update {
         let r: Ctx = run(mut e, c.reading(), x.rhs)?
-        if r.len > 0 { text = e.t.nodes[e.at(r, 0)].text }
+        if r.len > 0 { text = e.t.text(e.at(r, 0)) }
         if x.op == Op.AssignStyle { style_of(e.text(text))? }
     }
     if x.op != Op.AssignComment { l = run(mut e, c.writing(), x.lhs)? }
@@ -92,7 +92,7 @@ priv fn op_assign_attr(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails
             let one: Ctx = e.one(c.reading(), id)
             let r: Ctx = run(mut e, one, x.rhs)?
             // without a result it stays what it was for the node before
-            if r.len > 0 { text = e.t.nodes[e.at(r, 0)].text }
+            if r.len > 0 { text = e.t.text(e.at(r, 0)) }
         }
         e.set_attr(id, x, text)?
     }
@@ -106,7 +106,7 @@ priv fn Eval.set_attr(mut e: Eval, id: u32, x: Exp, text: yaml.Text) fails { Bad
             let style: u8 = style_of(e.text(text))?
             if e.opts.input == Format.Hcl && e.kind(id) is .Map | .Seq { e.set_hcl_look(id, style) } else { e.set_look(id, style) }
         }
-        .AssignTag => { e.t.nodes[id].tag = e.tag_from(id, text)? }
+        .AssignTag => { e.t.set_tag(id, e.tag_from(id, text)?) }
         .AssignAnchor => {
             let more: yaml.Extra = e.t.extra(id)
             more.anchor = text
@@ -115,9 +115,9 @@ priv fn Eval.set_attr(mut e: Eval, id: u32, x: Exp, text: yaml.Text) fails { Bad
         .AssignAlias => {
             if text.len == 0 { return }
             if e.first(id) != 0 { e.hollow = true }
-            if !(e.kind(id) is .Alias) { e.t.nodes[id].child = 0; e.t.nodes[id].tag = e.tag(id) }
-            e.t.nodes[id].kind = .Alias
-            e.t.nodes[id].text = text
+            if !(e.kind(id) is .Alias) { e.t.set_child(id, 0); e.t.set_tag(id, e.tag(id)) }
+            e.t.set_kind(id, .Alias)
+            e.t.set_text(id, text)
         }
         _ => {
             let more: yaml.Extra = e.t.extra(id)
@@ -131,7 +131,7 @@ priv fn Eval.set_attr(mut e: Eval, id: u32, x: Exp, text: yaml.Text) fails { Bad
                 if x.flags & HEAD_COMMENT != 0 {
                     m.above = yaml.Text {}
                     // the head comment of a table has those below its header too
-                    if m.head.len > 0 && e.t.nodes[id].parent != 0 && e.kind(id) is .Map { m.below = yaml.Text {} }
+                    if m.head.len > 0 && e.t.parent(id) != 0 && e.kind(id) is .Map { m.below = yaml.Text {} }
                 }
                 if x.flags & FOOT_COMMENT != 0 { m.below = yaml.Text {} }
                 e.t.set_margin(id, m)
@@ -203,7 +203,7 @@ priv fn marks_of(b: [u8]) -> std.bytes.Bytes {
 priv struct Spot { priv line: i64 = 0, priv col: i64 = 0 }
 
 priv fn Eval.spot(mut e: Eval, id: u32) -> Spot fails { Unsupported } {
-    let pos: u32 = e.t.nodes[id].pos
+    let pos: u32 = e.t.pos(id)
     if pos == yaml.NO_POS { return Spot {} }
     if pos == yaml.FAR_POS { fail Unsupported { what: "the line of a node from another input" } }
     let o: yaml.Origin = e.home(id)
@@ -263,7 +263,7 @@ pub fn Eval.explode(mut e: Eval, id: u32) fails { Bad, Unsupported } {
 priv const MAX_DEPTH: u32 = 12_000
 
 priv fn Eval.explode_one(mut e: Eval, id: u32) fails { Bad, Unsupported } {
-    if e.t.nodes[id].extra != 0 {
+    if e.t.extra_id(id) != 0 {
         let x: yaml.Extra = e.t.extra(id)
         if x.anchor.len > 0 { e.touch(id)? }
         x.anchor = yaml.Text {}
@@ -276,15 +276,15 @@ priv fn Eval.explode_one(mut e: Eval, id: u32) fails { Bad, Unsupported } {
             while k != 0 { e.explode(k)?; k = e.next(k) }
         }
         .Alias => {
-            let to: u32 = e.t.nodes[id].child
+            let to: u32 = e.t.child(id)
             if to == 0 { return }
             e.touch(id)?
-            let n: yaml.Node = e.t.nodes[to]
-            e.t.nodes[id].child = 0
-            e.t.nodes[id].kind = n.kind
-            e.t.nodes[id].style = n.style
-            e.t.nodes[id].tag = n.tag
-            e.t.nodes[id].text = n.text
+            let n: yaml.Node = e.t.node(to)
+            e.t.set_child(id, 0)
+            e.t.set_kind(id, n.kind)
+            e.t.set_style(id, n.style)
+            e.t.set_tag(id, n.tag)
+            e.t.set_text(id, n.text)
             if e.is_inside(id, to) { e.loose_alias = true }
             let w: Tail = Tail { parent: id }
             e.add_all(mut w, to)
@@ -340,9 +340,9 @@ priv fn Eval.expand_merge(mut e: Eval, map: u32) fails { Bad, Unsupported } {
             }
         }
     }
-    e.t.nodes[map].child = 0
+    e.t.set_child(map, 0)
     let w: Tail = Tail { parent: map }
-    for i in 0..new.len() { e.t.nodes[new[i]].parent = map; e.link(mut w, new[i]) }
+    for i in 0..new.len() { e.t.set_parent(new[i], map); e.link(mut w, new[i]) }
 }
 
 /// Is one of the keys in the first `n` of `list` the same as `key`?
@@ -366,19 +366,19 @@ priv fn Eval.expand_merge_old(mut e: Eval, map: u32) fails { Bad, Unsupported } 
             while j > 0 { j -= 1; e.apply_alias(old, items[j], j, mut new)? }
         } else { e.apply_alias(old, v, i * 2, mut new)? }
     }
-    e.t.nodes[map].child = 0
+    e.t.set_child(map, 0)
     let w: Tail = Tail { parent: map }
     for i in 0..new.len() / 2 { e.add_pair(mut w, new[i * 2], new[i * 2 + 1]) }
 }
 
 priv fn Eval.is_inside(e: Eval, id: u32, map: u32) -> bool {
     let up: u32 = id
-    while up != 0 && up != map { up = e.t.nodes[up].parent }
+    while up != 0 && up != map { up = e.t.parent(up) }
     up != 0
 }
 
 @inline
-priv fn Eval.has_target(e: Eval, id: u32) -> bool { e.kind(id) is .Alias && e.t.nodes[id].child != 0 }
+priv fn Eval.has_target(e: Eval, id: u32) -> bool { e.kind(id) is .Alias && e.t.child(id) != 0 }
 
 priv fn Eval.apply_alias(mut e: Eval, old: Vec<u32>, alias: u32, start: u64, mut new: Vec<u32>) fails { Bad, Unsupported } {
     if !e.has_target(alias) {

@@ -1,0 +1,76 @@
+/// `-P`: no styles, but strings like `yes` keep their quotes.
+namespace uq
+
+/// What `-P` does as an expression.
+pub const PRETTY: str = "(... | (select(tag != \"!!str\"), select(tag == \"!!str\") | select(test(\"(?i)^(y|yes|n|no|on|off)$$\") | not))  ) style=\"\""
+
+/// To call when the parsed expression ends with `PRETTY`.
+pub fn Eval.tidy_last(mut e: Eval) {
+    let x: Exp = e.exps[e.last]
+    if x.op != Op.AssignStyle { return }
+    e.exps.push(x)
+    e.exps[e.last] = Exp { op: .Tidy, rhs: (e.exps.len() - 1).to_u32() }
+}
+
+priv fn op_tidy(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad, Unsupported } {
+    let names: Vec<u64> = []
+    let usual: bool = e.opts.input != Format.Hcl
+    for i in 0..c.len { usual = usual && e.is_usual(e.pool[c.at + i], mut names, 0) }
+    if !usual { return run(mut e, c, x.rhs)? }
+    for i in 0..c.len { let id: u32 = e.pool[c.at + i]; e.tidy(id)? }
+    c
+}
+
+/// Is every key there once in its map, and nothing else unusual? It can say no when that is so.
+priv fn Eval.is_usual(e: Eval, id: u32, mut names: Vec<u64>, depth: u32) -> bool {
+    let k: u32 = e.first(id)
+    if k == 0 { return true }
+    // `...` makes a list of a map tagged as null
+    if depth > 1000 || e.is_null(id) { return false }
+    if e.kind(id) is .Map {
+        names.clear()
+        let at: u32 = k
+        while at != 0 {
+            names.push(std.hash.xxh64(e.value(at), 0))
+            at = e.next(at)
+            // half a pair
+            if at == 0 { return false }
+            at = e.next(at)
+        }
+        if !are_different(mut names) { return false }
+    }
+    while k != 0 {
+        if !e.is_usual(k, mut names, depth + 1) { return false }
+        k = e.next(k)
+    }
+    true
+}
+
+priv fn are_different(mut a: Vec<u64>) -> bool {
+    if a.len() > 16 {
+        a.sort()
+        for i in 1..a.len() { if a[i] == a[i - 1] { return false } }
+        return true
+    }
+    for i in 1..a.len() { for k in 0..i { if a[i] == a[k] { return false } } }
+    true
+}
+
+priv fn Eval.tidy(mut e: Eval, id: u32) fails { Unsupported } {
+    if !e.needs_quotes(id) { e.touch(id)?; e.set_look(id, 0) }
+    let k: u32 = e.first(id)
+    while k != 0 { e.tidy(k)?; k = e.next(k) }
+}
+
+/// Strings that would be a bool for some without them.
+priv fn Eval.needs_quotes(e: Eval, id: u32) -> bool {
+    let b: [u8] = e.value(id)
+    if b.len == 0 || b.len > 4 || !e.text(e.tag_text(id)).eq("!!str") { return false }
+    match b.len {
+        1 => b[0] | 0x20 == 'y' || b[0] | 0x20 == 'n'
+        2 => same_letters(b, "no") || same_letters(b, "on")
+        3 => same_letters(b, "yes") || same_letters(b, "off")
+        // `s` can be a long s
+        _ => same_letters(b[0..2], "ye") && b[2] == 0xc5 && b[3] == 0xbf
+    }
+}

@@ -53,8 +53,8 @@ pub fn Eval.read_hcl(mut e: Eval, x: yaml.Text, move b: Vec<u8>) -> u32 fails { 
 priv fn Eval.move_notes(mut e: Eval, from: u32) {
     // everything in a flow map is flow too
     let flow: Vec<bool> = []
-    for id in from..e.t.nodes.len().to_u32() {
-        let n: yaml.Node = e.t.nodes[id]
+    for id in from..e.t.len().to_u32() {
+        let n: yaml.Node = e.t.node(id)
         flow.push(n.style & yaml.FLOW != 0 && !(n.kind is .Scalar) || (n.parent > from && n.parent < id && flow[(n.parent - from).to_u64()]))
         if n.kind is .Scalar || n.key == 0 { continue }
         let x: yaml.Extra = e.t.extra(id)
@@ -64,10 +64,10 @@ priv fn Eval.move_notes(mut e: Eval, from: u32) {
             e.t.set_extra(id, yaml.Extra { line: yaml.Text {}, foot: yaml.Text {}, ..x })
             add_head(mut e.t, e.src.view_of(), id, x.line)
             let last: u32 = n.child
-            while e.t.nodes[last].next != 0 {
+            while e.t.next(last) != 0 {
                 // the last key has it in a map
-                let next: u32 = e.t.nodes[last].next
-                if n.kind is .Map && e.t.nodes[next].next == 0 { break }
+                let next: u32 = e.t.next(last)
+                if n.kind is .Map && e.t.next(next) == 0 { break }
                 last = next
             }
             add_foot(mut e.t, e.src.view_of(), last, x.foot)
@@ -278,7 +278,7 @@ priv fn HclReader.item(mut r: HclReader, all: [u8], mut t: yaml.Tree, map: u32) 
     if r.s.peek() == '=' {
         let key: u32 = r.argument(all, mut t, map, path[0], head)?
         r.end_line()?
-        r.set_line(mut t, t.nodes[key].next)
+        r.set_line(mut t, t.next(key))
         return key
     }
     while r.s.peek() != '{' {
@@ -307,7 +307,7 @@ priv fn HclReader.argument(mut r: HclReader, all: [u8], mut t: yaml.Tree, map: u
     r.skip(false)?
     let old: yaml.Found = r.keys.find(t, all, map, name.text)
     if old.key != 0 {
-        if is_hcl_block(t.nodes[t.nodes[old.key].next]) { fail Unsupported { what: "a block and an argument with the same name in HCL" } }
+        if is_hcl_block(t.node(t.next(old.key))) { fail Unsupported { what: "a block and an argument with the same name in HCL" } }
         fail r.s.bad("`${std.text.from_utf8_lossy(t.bytes(all, name.text))}` is there twice, again")
     }
     let value: u32 = r.value(all, mut t, false, true)?
@@ -319,8 +319,8 @@ priv fn HclReader.argument(mut r: HclReader, all: [u8], mut t: yaml.Tree, map: u
 /// Adds a pair to `map` behind its child `last`.
 priv fn HclReader.put(mut r: HclReader, all: [u8], mut t: yaml.Tree, map: u32, last: u32, name: HclName, value: u32) -> u32 {
     r.keys.add(mut t, all, map, last, name.text, value)
-    let key: u32 = t.nodes[value].key
-    t.nodes[key].pos = name.pos
+    let key: u32 = t.key(value)
+    t.set_pos(key, name.pos)
     key
 }
 
@@ -353,7 +353,7 @@ priv fn HclReader.block(mut r: HclReader, all: [u8], mut t: yaml.Tree, map: u32,
         if r.s.peek() != '=' { fail r.s.bad("expected a `=`") }
         let key: u32 = r.argument(all, mut t, to.body, name, above)?
         r.skip(false)?
-        r.set_line(mut t, t.nodes[key].next)
+        r.set_line(mut t, t.next(key))
         if r.s.peek() != '}' { fail r.s.bad("a block on one line can only have one argument, expected a `}`") }
     } else {
         let foot: yaml.Text = r.take_lines(mut t, 0)
@@ -380,8 +380,8 @@ priv fn HclReader.place(mut r: HclReader, all: [u8], mut t: yaml.Tree, map: u32,
             at = new
             continue
         }
-        at = t.nodes[old.key].next
-        let n: yaml.Node = t.nodes[at]
+        at = t.next(old.key)
+        let n: yaml.Node = t.node(at)
         if !is_hcl_block(n) { fail Unsupported { what: "a block and an argument with the same name in HCL" } }
         if !last && n.kind is .Map && n.style & yaml.BLOCK == yaml.CODE { continue }
         if n.kind is .Map { r.make_list(mut t, all, old.key) }
@@ -399,21 +399,21 @@ priv fn HclReader.place(mut r: HclReader, all: [u8], mut t: yaml.Tree, map: u32,
 /// Adds `n` to a list of blocks.
 priv fn HclReader.append(mut r: HclReader, mut t: yaml.Tree, list: u32, n: yaml.Node) -> u32 {
     let end: u32 = r.keys.end_of(list)
-    let new: u32 = t.add(yaml.Node { parent: list, key: t.nodes[end].key + 1, ..n })
-    t.nodes[end].next = new
+    let new: u32 = t.add(yaml.Node { parent: list, key: t.key(end) + 1, ..n })
+    t.set_next(end, new)
     r.keys.set_end(list, new)
     new
 }
 
 /// Turns the block at `key` into a list that has it.
 priv fn HclReader.make_list(mut r: HclReader, mut t: yaml.Tree, all: [u8], key: u32) {
-    let id: u32 = t.nodes[key].next
-    let old: yaml.Node = t.nodes[id]
+    let id: u32 = t.next(key)
+    let old: yaml.Node = t.node(id)
     r.keys.forget(mut t, id)
     let first: u32 = t.add(yaml.Node { next: 0, parent: id, key: yaml.AT_INDEX, ..old })
     let k: u32 = old.child
-    while k != 0 { t.nodes[k].parent = first; k = t.nodes[k].next }
-    t.nodes[id] = yaml.Node { kind: .Seq, tag: yaml.TAG_SEQ, style: yaml.CODE, child: first, extra: 0, ..old }
+    while k != 0 { t.set_parent(k, first); k = t.next(k) }
+    t.set_node(id, yaml.Node { kind: .Seq, tag: yaml.TAG_SEQ, style: yaml.CODE, child: first, extra: 0, ..old })
     r.keys.set_end(id, first)
     if old.style & yaml.BLOCK == yaml.CODE { r.mixed.insert(id, first) }
     let x: yaml.Extra = t.extra(key)
@@ -544,10 +544,10 @@ priv fn HclReader.list(mut r: HclReader, all: [u8], mut t: yaml.Tree, keyed: boo
             r.skip_line()?
             if line.len == 0 { line = r.take_line(mut t, more) }
         } else if r.s.peek() != ']' { fail r.s.bad("expected a `,` or a `]`") }
-        t.nodes[v].parent = id
-        t.nodes[v].key = yaml.AT_INDEX | count
+        t.set_parent(v, id)
+        t.set_key(v, yaml.AT_INDEX | count)
         t.set_extra(v, yaml.Extra { head: head, line: line, ..t.extra(v) })
-        if last == 0 { t.nodes[id].child = v } else { t.nodes[last].next = v }
+        if last == 0 { t.set_child(id, v) } else { t.set_next(last, v) }
         last = v
         count += 1
     }
@@ -584,9 +584,9 @@ priv fn HclReader.object(mut r: HclReader, all: [u8], mut t: yaml.Tree, keyed: b
         let v: u32 = r.value(all, mut t, false, true)?
         let inner: yaml.Text = r.opener
         // a key can be there twice
-        last = r.put(all, mut t, id, if old.key == 0 { old.last } else { t.nodes[last].next }, HclName { text: name.text, pos: name.pos }, v)
-        t.nodes[last].style = name.style
-        t.nodes[last].tag = yaml.TAG_STR
+        last = r.put(all, mut t, id, if old.key == 0 { old.last } else { t.next(last) }, HclName { text: name.text, pos: name.pos }, v)
+        t.set_style(last, name.style)
+        t.set_tag(last, yaml.TAG_STR)
         r.skip_line()?
         r.s.pair_end()?
         r.skip_line()?

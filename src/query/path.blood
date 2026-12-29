@@ -10,10 +10,10 @@ pub fn Eval.unalias(e: Eval, id: u32) -> u32 fails { Bad, Unsupported } {
     let at: u32 = id
     let steps: u64 = 0
     while e.kind(at) is .Alias {
-        at = e.t.nodes[at].child
+        at = e.t.child(at)
         steps += 1
         if at == 0 { fail Unsupported { what: "an alias that points nowhere" } }
-        if steps > e.t.nodes.len() { fail Bad { msg: "alias cycle detected" } }
+        if steps > e.t.len() { fail Bad { msg: "alias cycle detected" } }
     }
     at
 }
@@ -35,8 +35,8 @@ pub fn Eval.traverse(mut e: Eval, c: Ctx, id: u32, s: Step, flags: u32) fails { 
         e.touch(at)?
         if !s.is_int && e.children(at).len() % 2 != 0 { e.half = true }
         // it was added on the way here, now it is known what it has to be
-        e.t.nodes[at].kind = if s.is_int { .Seq } else { .Map }
-        e.t.nodes[at].tag = 0
+        e.t.set_kind(at, if s.is_int { .Seq } else { .Map })
+        e.t.set_tag(at, 0)
     }
     match e.kind(at) {
         .Map => {
@@ -132,7 +132,7 @@ priv fn Eval.gather_merged(mut e: Eval, from: u64, id: u32, want: yaml.Text, how
 
 /// One step only, unlike `unalias`.
 @inline
-pub fn Eval.target(e: Eval, id: u32) -> u32 { if e.kind(id) is .Alias { e.t.nodes[id].child } else { id } }
+pub fn Eval.target(e: Eval, id: u32) -> u32 { if e.kind(id) is .Alias { e.t.child(id) } else { id } }
 
 pub fn Eval.children(e: Eval, id: u32) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -143,7 +143,7 @@ pub fn Eval.children(e: Eval, id: u32) -> Vec<u32> {
 
 @inline
 pub fn Eval.is_merge(e: Eval, key: u32) -> bool {
-    let n: yaml.Node = e.t.nodes[key]
+    let n: yaml.Node = e.t.bare(key)
     n.tag == yaml.TAG_MERGE || (n.tag == yaml.TAG_AUTO && n.text.len == 2 && n.kind is .Scalar && e.text(n.text).eq("<<"))
 }
 
@@ -152,21 +152,23 @@ pub fn Eval.is_merge(e: Eval, key: u32) -> bool {
 /// The text that tells a result from others.
 @inline
 priv fn Eval.name(e: Eval, id: u32) -> yaml.Text {
-    let key: u32 = e.t.nodes[id].key
-    if key >= yaml.IS_KEY { e.t.nodes[id].text } else { e.t.nodes[key].text }
+    let key: u32 = e.t.key(id)
+    if key >= yaml.IS_KEY { e.t.text(id) } else { e.t.text(key) }
 }
 
 priv fn Eval.same_name(e: Eval, a: u32, b: u32) -> bool {
-    if (e.t.nodes[a].key == yaml.IS_KEY) != (e.t.nodes[b].key == yaml.IS_KEY) { return false }
+    if (e.t.key(a) == yaml.IS_KEY) != (e.t.key(b) == yaml.IS_KEY) { return false }
     let x: yaml.Text = e.name(a)
     let y: yaml.Text = e.name(b)
     if x.len != y.len || !e.text(x).eq(e.text(y)) { return false }
     // aliases can lead to another document
-    e.t.nodes[a].parent == e.t.nodes[b].parent || e.home(a).doc == e.home(b).doc
+    e.t.parent(a) == e.t.parent(b) || e.home(a).doc == e.home(b).doc
 }
 
 priv fn Eval.put(mut e: Eval, from: u64, id: u32) {
     let n: u64 = e.pool.len() - from
+    if n == 0 { e.pool.push(id); return }
+    e.t.link()
     if n < 24 {
         for i in from..from + n { if e.same_name(e.pool[i], id) { e.pool[i] = id; return } }
         e.pool.push(id)
@@ -191,7 +193,7 @@ priv fn Eval.put(mut e: Eval, from: u64, id: u32) {
 /// The slot that has `id` or is free for it.
 priv fn Eval.slot(e: Eval, id: u32) -> u64 {
     let b: [u8] = e.text(e.name(id))
-    let h: u64 = if e.t.nodes[id].key == yaml.IS_KEY { 0x9e37_79b9_7f4a_7c15 } else { 0xcbf2_9ce4_8422_2325 }
+    let h: u64 = if e.t.key(id) == yaml.IS_KEY { 0x9e37_79b9_7f4a_7c15 } else { 0xcbf2_9ce4_8422_2325 }
     for i in 0..b.len { h = (h ^ b[i].to_u64()).wrapping_mul(0x100_0000_01b3) }
     let mask: u64 = e.slots.len() - 1
     let at: u64 = (h ^ (h >> 32)) & mask
@@ -203,11 +205,17 @@ priv fn Eval.slot(e: Eval, id: u32) -> u64 {
 
 /// Item `index`, from the end when negative. Fills up with nulls to get there.
 priv fn Eval.item(mut e: Eval, seq: u32, index: i64) fails { Bad, Unsupported } {
+    if index >= 0 {
+        let at: u32 = e.first(seq)
+        let left: i64 = index
+        while at != 0 && left > 0 { at = e.next(at); left -= 1 }
+        if at != 0 { e.pool.push(at); return }
+    }
     let w: Tail = e.tail(seq)
     if index >= w.count.to_i64() {
         e.touch(seq)?
         if index > 50_000_000 { fail Unsupported { what: "an index this big" } }
-        if w.count == 0 { e.t.nodes[seq].style = 0 }
+        if w.count == 0 { e.t.set_style(seq, 0) }
         let null: yaml.Text = e.null
         while index >= w.count.to_i64() {
             let id: u32 = e.t.add(yaml.Node { text: null, tag: yaml.TAG_NULL })
@@ -231,7 +239,7 @@ priv fn Eval.item_at(mut e: Eval, seq: u32, index: yaml.Text, flags: u32) fails 
 /// Adds all children of `id` to the pool, for a map the values.
 pub fn Eval.splat(mut e: Eval, id: u32, flags: u32) fails { Bad, Unsupported } {
     let at: u32 = e.unalias(id)?
-    if e.is_null(at) { e.touch(at)?; e.t.nodes[at].tag = 0; e.t.nodes[at].kind = .Seq }
+    if e.is_null(at) { e.touch(at)?; e.t.set_tag(at, 0); e.t.set_kind(at, .Seq) }
     if e.kind(at) is .Map {
         let from: u64 = e.pool.len()
         e.gather_map(from, at, yaml.Text {}, .All, flags, 0)?
@@ -246,15 +254,16 @@ priv fn Eval.by_indices(mut e: Eval, c: Ctx, id: u32, indices: Vec<u32>, flags: 
     let at: u32 = e.unalias(id)?
     if e.is_null(at) {
         e.touch(at)?
-        e.t.nodes[at].tag = 0
-        e.t.nodes[at].kind = if e.tag(indices[0]) == yaml.TAG_INT { .Seq } else { .Map }
+        e.t.set_tag(at, 0)
+        e.t.set_kind(at, if e.tag(indices[0]) == yaml.TAG_INT { .Seq } else { .Map })
     }
     let map: bool = e.kind(at) is .Map
     if !map && !(e.kind(at) is .Seq) { return }
     for i in 0..indices.len() {
-        let want: yaml.Text = e.t.nodes[indices[i]].text
+        let want: yaml.Text = e.t.text(indices[i])
         if !map { e.item_at(at, want, flags)?; continue }
         if e.lookup(at, want, flags)? || c.readonly || flags & NO_CREATE != 0 { continue }
+        e.t.link()
         let key: u32 = e.copy_deep(indices[i])
         e.create(at, key, flags)?
     }
@@ -265,10 +274,13 @@ priv fn op_index(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad
     let inner: Exp = e.exps[x.rhs]
     if x.rhs != 0 && inner.rhs != 0 && e.exps[inner.rhs].op == Op.CreateMap {
         let slice: Exp = e.exps[inner.rhs]
+        e.t.link()
         return op_slice(mut e, l, slice)?
     }
-    let r: Ctx = run(mut e, c.reading(), x.rhs)?
-    let indices: Vec<u32> = e.children(e.at(r, 0))
+    let indices: Vec<u32> = if inner.op == Op.Collect && c.len > 0 && e.exps[inner.rhs].op == Op.Value { [e.exps[inner.rhs].node] } else if inner.op == Op.Collect && inner.rhs != 0 && e.exps[inner.rhs].op == Op.Empty { [] } else {
+        let r: Ctx = run(mut e, c.reading(), x.rhs)?
+        e.children(e.at(r, 0))
+    }
     let from: u64 = e.pool.len()
     for i in 0..l.len {
         let id: u32 = e.pool[l.at + i]
@@ -323,7 +335,7 @@ priv fn Eval.slice_items(mut e: Eval, id: u32, first: i64, last: i64) -> u32 {
 
 /// By characters, not bytes.
 priv fn Eval.slice_text(mut e: Eval, id: u32, first: i64, last: i64) -> u32 fails { Unsupported } {
-    let n: yaml.Node = e.t.nodes[id]
+    let n: yaml.Node = e.t.node(id)
     let b: [u8] = e.text(n.text)
     if !std.bytes.is_valid_utf8(b) { fail Unsupported { what: "slices of text that is not UTF-8" } }
     let len: u32 = 0
@@ -332,7 +344,7 @@ priv fn Eval.slice_text(mut e: Eval, id: u32, first: i64, last: i64) -> u32 fail
     let to: u32 = std.num.max(byte_of(b, clamp_index(last, len)), from)
     let text: yaml.Text = yaml.Text { at: n.text.at + from, len: to - from }
     let new: u32 = e.replacement(id, .Scalar, e.tag(id), text)
-    e.t.nodes[new].style = n.style
+    e.t.set_style(new, n.style)
     new
 }
 

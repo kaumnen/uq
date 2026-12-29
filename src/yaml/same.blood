@@ -1,0 +1,61 @@
+/// Finds what an expression didn't touch.
+namespace uq.yaml
+
+/// The nodes as they are now, without links and places. It has room for some more, for `reuse`.
+pub fn Tree.twin(t: Tree) -> Tree {
+    let n: u64 = t.packs.len()
+    let packs: Vec<Pack> = std.Vec.with_capacity(n + n / 4 + 1024)
+    packs.append_copy(t.packs)
+    Tree {
+        packs: packs, links: [Link {}], places: [NO_POS], placed: false, extras: t.extras.clone(), origins: [Origin {}]
+        tags: t.tags.clone(), side: t.side.clone(), raws: t.raws.clone(), margins: t.margins.clone(), past: Early {}
+    }
+}
+
+/// Forgets what came after `to` and how the nodes were read, keeps the memory.
+pub fn Tree.reuse(mut t: Tree, to: Size) {
+    t.cut(to)
+    t.placed = false
+    t.root = 0
+}
+
+/// For every node of `old` if it is a list or a map with the same content in `new`, where it has the same number. Empty when
+/// something is nested deeper than `most`.
+pub fn unchanged(old: Tree, new: Tree, root: u32, most: u32) -> Vec<bool> {
+    if new.packs.len() < old.packs.len() { return [] }
+    let out: Vec<bool> = std.Vec.filled(old.packs.len(), false)
+    let deep: bool = false
+    let same: bool = is_unchanged(old, new, root, most, mut out, mut deep)
+    if deep { return [] }
+    out[root] = same && same_content(old, new, root)
+    out
+}
+
+/// Is all below a node the same?
+priv fn is_unchanged(old: Tree, new: Tree, id: u32, most: u32, mut out: Vec<bool>, mut deep: bool) -> bool {
+    if most == 0 { deep = true; return false }
+    let all: bool = true
+    let k: u32 = old.packs[id].a
+    while k != 0 {
+        let p: Pack = old.packs[k]
+        let same: bool = same_content(old, new, k)
+        if p.form == SEQ || p.form == MAP {
+            same = is_unchanged(old, new, k, most - 1, mut out, mut deep) && same
+            out[k] = same
+        }
+        all = all && same && p.next == new.packs[k].next
+        k = p.next
+    }
+    all
+}
+
+@inline
+priv fn same_content(old: Tree, new: Tree, id: u32) -> bool {
+    let p: Pack = old.packs[id]
+    let q: Pack = new.packs[id]
+    if p.a != q.a || p.b != q.b || p.tag != q.tag || p.form != q.form || p.style != q.style { return false }
+    if p.form == THIN || p.b == 0 { return true }
+    let x: Extra = old.extras[p.b]
+    let y: Extra = new.extras[p.b]
+    x.text == y.text && x.anchor == y.anchor && x.head == y.head && x.line == y.line && x.foot == y.foot && x.margin == y.margin
+}

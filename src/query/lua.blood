@@ -108,7 +108,7 @@ priv fn Eval.lua_node(e: Eval, id: u32, depth: u64, open: yaml.Text, mut out: st
     }
     let b: [u8] = e.value(id)
     match e.tag(id) {
-        yaml.TAG_STR | yaml.TAG_TIMESTAMP => put_lua_string(b, e.t.nodes[id].style, mut out)
+        yaml.TAG_STR | yaml.TAG_TIMESTAMP => put_lua_string(b, e.t.style(id), mut out)
         yaml.TAG_NULL => out.push_str("nil")
         yaml.TAG_BOOL => change_case(b, false, mut out)
         yaml.TAG_INT => {

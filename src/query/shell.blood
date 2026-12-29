@@ -12,7 +12,7 @@ priv fn Eval.shell_lines(e: Eval, id: u32, unwrap: bool, mut path: std.bytes.Byt
     fails { Unsupported } {
     let kind: yaml.Kind = e.kind(id)
     if kind is .Alias {
-        let to: u32 = e.t.nodes[id].child
+        let to: u32 = e.t.child(id)
         if to == 0 { fail Unsupported { what: "an alias that points nowhere" } }
         return e.shell_lines(to, unwrap, mut path, mut out)?
     }

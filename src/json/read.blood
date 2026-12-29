@@ -34,6 +34,13 @@ pub fn Reader.new(from: u64) -> Reader { Reader { at: from, from: from, open: []
 /// The root of the next document, `.None` at the end of the input.
 /// Fails only after the documents before the mistake: `1 x` gives a document first.
 pub fn Reader.next(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> Option<u32> fails { uq.Bad } {
+    let root: Option<u32> = r.next_bare(src, mut t)?
+    t.link()
+    root
+}
+
+/// `next` without `Tree.link`.
+pub fn Reader.next_bare(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> Option<u32> fails { uq.Bad } {
     if r.at == r.from && std.bytes.starts_with(src[r.at..src.len], "\u{feff}") { r.at += 3 }
     r.skip(src)?
     r.open.clear()
@@ -43,11 +50,13 @@ pub fn Reader.next(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> Option<u32>
         // nothing but comments
         return .Some(r.hook(src, mut t, uq.yaml.Node { tag: uq.yaml.TAG_NULL }))
     }
-    let root: u32 = t.nodes.len().to_u32()
+    let root: u32 = t.len().to_u32()
     loop {
         // here a value starts
+        let done: bool = r.open.len() > 0 && r.notes.len() == 0 && r.fast(src, mut t)
         let c: u8 = byte_at(src, r.at)
-        if c == '{' || c == '[' {
+        if done { }
+        else if c == '{' || c == '[' {
             if r.start(src, mut t, c == '{')? { continue }
         } else {
             let from: u64 = r.at
@@ -55,19 +64,12 @@ pub fn Reader.next(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> Option<u32>
             n.pos = from.to_u32()
             r.hook(src, mut t, n)
         }
-        if !r.after(src, mut t)? { return .Some(root) }
+        if !r.after(src, mut t)? { r.end(src, mut t, root); return .Some(root) }
     }
 }
 
 @inline
 priv fn byte_at(src: [u8], i: u64) -> u8 { if i < src.len { src[i] } else { 0 } }
-
-@inline
-priv fn skip_space(src: [u8], from: u64) -> u64 {
-    let i: u64 = from
-    while i < src.len && (src[i] == ' ' || src[i] == '\n' || src[i] == '\t' || src[i] == '\r') { i += 1 }
-    i
-}
 
 @cold
 priv fn unexpected(src: [u8], at: u64) -> uq.Bad {
@@ -85,20 +87,20 @@ pub fn Reader.skip(mut r: Reader, src: [u8]) fails { uq.Bad } {
 /// Adds a node to the array or object that is open.
 @inline
 priv fn Reader.hook(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, n: uq.yaml.Node) -> u32 {
-    let id: u32 = t.nodes.len().to_u32()
+    let id: u32 = t.len().to_u32()
     let depth: u64 = r.open.len()
-    let m: uq.yaml.Node = n
+    // it is the value of a key
+    let value: bool = false
     if depth > 0 {
         let p: Parent = r.open[depth - 1]
-        if p.last == 0 { t.nodes[p.node].child = id } else { t.nodes[p.last].next = id }
+        if p.last == 0 { t.set_child(p.node, id) } else { t.set_next(p.last, id) }
         r.open[depth - 1].last = id
-        m.parent = p.node
-        m.key = if p.map { p.key } else { uq.yaml.AT_INDEX | p.key }
+        value = p.map && p.key != uq.yaml.IS_KEY
         if !p.map { r.open[depth - 1].key = p.key + 1 }
     }
-    t.nodes.push(m)
+    let _: u32 = t.add_bare(n)
     if r.spans { r.ends.push(r.at.to_u32()) }
-    if r.notes.len() > 0 { r.add_notes(src, mut t, id) }
+    if r.notes.len() > 0 { r.add_notes(src, mut t, id, value) }
     id
 }
 
@@ -111,7 +113,7 @@ priv fn Reader.start(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, map: bool) -
     r.at += 1
     r.skip(src)?
     if byte_at(src, r.at) == (if map { '}' } else { ']' }) { r.close(src, mut t, id); return false }
-    if r.notes.len() > 0 { r.add_opener(src, mut t, id) }
+    if r.notes.len() > 0 && r.open.len() > 0 && r.open[r.open.len() - 1].map { let key: u32 = r.open[r.open.len() - 1].key; r.add_line(src, mut t, key, pos.to_u64() + 1, true) }
     r.open.push(Parent { node: id, map: map })
     if map { r.key(src, mut t)? }
     true
@@ -136,7 +138,7 @@ priv fn Reader.key(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) fails { uq.Bad
 @inline
 priv fn Reader.close(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32) {
     r.at += 1
-    if r.spans { let i: u64 = r.ends.len() - (t.nodes.len() - id.to_u64()); r.ends[i] = r.at.to_u32() }
+    if r.spans { let i: u64 = r.ends.len() - (t.len() - id.to_u64()); r.ends[i] = r.at.to_u32() }
     if r.notes.len() > 0 { r.add_foot(src, mut t, id) }
 }
 
@@ -145,7 +147,7 @@ priv fn Reader.close(mut r: Reader, src: [u8], mut t: uq.yaml.Tree, id: u32) {
 priv fn Reader.after(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> bool fails { uq.Bad } {
     loop {
         let depth: u64 = r.open.len()
-        if depth == 0 { r.end(src, mut t); return false }
+        if depth == 0 { return false }
         let p: Parent = r.open[depth - 1]
         let from: u64 = r.at
         r.skip(src)?

@@ -196,3 +196,59 @@ test "constants count once for all files" {
         assert answer_all(".a[select(fi == 1) | .i]", one, "a: [3, 4]\ni: 1\n") == "2\n4\n"
     }
 }
+
+test "paths behind a map tagged as null" {
+    provide { Sealed } {
+        let doc: str = "k1: !!null {a: 1}\nk2: [a, {b: 2}]\n"
+        assert answer(".k2 | path", doc) == "- k2\n"
+        assert answer(".k2[1].b | path", doc) == "- k2\n- 1\n- b\n"
+        assert answer("del(.k2[0]) | .k2[0].b | parent | key", doc) == "0\n"
+    }
+}
+
+test "select with a constant" {
+    provide { Sealed } {
+        let doc: str = "- {k: ab, n: 1}\n- {k: b, n: 2}\n- {n: 3}\n"
+        assert answer(".[] | select(.k == \"a*\") | .n", doc) == "1\n"
+        assert answer(".[] | select(.k == null) | .n", doc) == "3\n"
+        assert answer("[.[] | select(.n == 2)] | length", doc) == "1\n"
+        assert answer(".[] | select(.x[] == null) | .n", doc) == "1\n2\n3\n"
+        assert answer("[.[] | select(.n == 3) | path | .[0]]", doc) == "- 2\n"
+    }
+}
+
+test "nodes that move after a few were looked at" {
+    provide { Sealed } {
+        let doc: str = "a: {x: 1}\nb: [p, q]\nc: {y: {z: 3}}\n"
+        assert answer("[.b[1], .c.y.z] | .[1] | path", doc) == "- 1\n"
+        assert answer(".a = .c.y | .c.y.z | path | join(\".\")", doc) == "c.y.z\n"
+        assert answer(".b = [.b[1]] | .b[0] | parent | parent | keys | join(\",\")", doc) == "a,b,c\n"
+    }
+}
+
+/// What `-P` gives, on the short way or with its expression.
+priv fn pretty(doc: str, short: bool) -> str needs { World, Posix, std.sys.Stdio } {
+    let w: Work = Work { e: Eval.new(), p: Printer.new() }
+    let o: Opts = Opts { files: ["x.yml"] }
+    try {
+        w.exp = w.e.parse(PRETTY)?
+        if short { w.e.tidy_last() }
+        w.e.files.push("x.yml")
+        file(mut w, std.slice.to_vec(doc), 0, o)?
+        w.p.out.into_str_lossy()
+    } catch {
+        Bad { .. } => "bad"
+        Unsupported { .. } => "unsupported"
+        std.sys.IoError { .. } => "io"
+    }
+}
+
+test "-P does the same as its expression" {
+    provide { Sealed } {
+        assert pretty("a: {b: \"yes\", c: 'x', 'd': [\"1\"]}\n", true) == "a:\n  b: \"yes\"\n  c: x\n  d:\n    - \"1\"\n"
+        for doc in ["{a: 'No', a: 'x', b: \"OFF\"}\n", "- !!str {a: 'y'}\n- !x 'on'\n- !!null [1, 'x']\n", "a: &a {b: 'c'}\nd: *a\ne: {<<: *a}\n"
+            "a: |\n  yes\nb: >-\n  yes\n'n': 'ye\u{17f}'\n", "'x'\n", "a: 1\n---\n[{'b': \"c\"}]\n"] {
+            assert pretty(doc, true) == pretty(doc, false)
+        }
+    }
+}

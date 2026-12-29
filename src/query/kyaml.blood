@@ -21,7 +21,7 @@ pub fn Eval.write_kyaml(e: Eval, id: u32, how: How, mut out: std.bytes.Bytes) {
 priv fn Eval.kyaml_node(e: Eval, id: u32, indent: u32, step: u32, mut out: std.bytes.Bytes) {
     match e.kind(id) {
         .Alias => {
-            let to: u32 = e.t.nodes[id].child
+            let to: u32 = e.t.child(id)
             if to == 0 { out.push_str("null") } else { e.kyaml_node(to, indent, step, mut out) }
         }
         .Scalar => {

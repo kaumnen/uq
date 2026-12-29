@@ -25,17 +25,17 @@ pub fn Index.new() -> Index { Index { ends: Map.new() } }
 pub fn Index.find(mut x: Index, t: Tree, src: [u8], map: u32, key: Text) -> Found {
     let last: u32 = x.end_of(map)
     if last != 0 { return Found { key: x.slots[x.slot(t, src, map, key)], last: last } }
-    let f: Found = Found { key: t.nodes[map].child }
+    let f: Found = Found { key: t.child(map) }
     let n: u32 = 0
     while f.key != 0 {
-        if same_text(t, src, t.nodes[f.key].text, key) { return f }
-        f.last = t.nodes[f.key].next
-        f.key = t.nodes[f.last].next
+        if same_text(t, src, t.text(f.key), key) { return f }
+        f.last = t.next(f.key)
+        f.key = t.next(f.last)
         n += 1
     }
     if n < FEW { return f }
-    let k: u32 = t.nodes[map].child
-    while k != 0 { x.insert(t, src, k); k = t.nodes[t.nodes[k].next].next }
+    let k: u32 = t.child(map)
+    while k != 0 { x.insert(t, src, k); k = t.next(t.next(k)) }
     x.ends.insert(map, f.last)
     f
 }
@@ -44,10 +44,10 @@ pub fn Index.find(mut x: Index, t: Tree, src: [u8], map: u32, key: Text) -> Foun
 pub fn Index.add(mut x: Index, mut t: Tree, src: [u8], map: u32, last: u32, key: Text, value: u32) {
     let tag: u16 = if key.len == 2 && t.bytes(src, key).eq("<<") { TAG_MERGE } else { TAG_STR }
     let id: u32 = t.add(Node { text: key, tag: tag, parent: map, key: IS_KEY, next: value })
-    if last == 0 { t.nodes[map].child = id } else { t.nodes[last].next = id }
-    t.nodes[value].next = 0
-    t.nodes[value].parent = map
-    t.nodes[value].key = id
+    if last == 0 { t.set_child(map, id) } else { t.set_next(last, id) }
+    t.set_next(value, 0)
+    t.set_parent(value, map)
+    t.set_key(value, id)
     if x.end_of(map) != 0 {
         x.insert(t, src, id)
         x.ends.insert(map, value)
@@ -65,10 +65,10 @@ pub fn Index.set_end(mut x: Index, list: u32, last: u32) { x.ends.insert(list, l
 pub fn Index.forget(mut x: Index, mut t: Tree, id: u32) {
     if x.end_of(id) == 0 { return }
     x.ends.insert(id, 0)
-    if !(t.nodes[id].kind is .Map) { return }
+    if !(t.kind(id) is .Map) { return }
     // nobody finds the old keys then
-    let k: u32 = t.nodes[id].child
-    while k != 0 { t.nodes[k].parent = 0; k = t.nodes[t.nodes[k].next].next }
+    let k: u32 = t.child(id)
+    while k != 0 { t.set_parent(k, 0); k = t.next(t.next(k)) }
 }
 
 @inline
@@ -81,7 +81,7 @@ priv fn Index.slot(x: Index, t: Tree, src: [u8], map: u32, key: Text) -> u64 {
     let mask: u64 = x.slots.len() - 1
     let at: u64 = (h ^ (h >> 32)) & mask
     while x.slots[at] != 0 {
-        let k: Node = t.nodes[x.slots[at]]
+        let k: Node = t.node(x.slots[at])
         if k.parent == map && same_text(t, src, k.text, key) { break }
         at = (at + 1) & mask
     }
@@ -94,11 +94,11 @@ priv fn Index.insert(mut x: Index, t: Tree, src: [u8], key: u32) {
         x.slots = std.Vec.filled(std.num.max(old.len() * 2, 1024), 0u32)
         for i in 0..old.len() {
             if old[i] == 0 { continue }
-            let at: u64 = x.slot(t, src, t.nodes[old[i]].parent, t.nodes[old[i]].text)
+            let at: u64 = x.slot(t, src, t.parent(old[i]), t.text(old[i]))
             x.slots[at] = old[i]
         }
     }
-    let at: u64 = x.slot(t, src, t.nodes[key].parent, t.nodes[key].text)
+    let at: u64 = x.slot(t, src, t.parent(key), t.text(key))
     if x.slots[at] == 0 { x.used += 1 }
     x.slots[at] = key
 }

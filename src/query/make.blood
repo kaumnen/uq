@@ -70,10 +70,12 @@ priv fn calc(mut e: Eval, c: Ctx, x: Exp, l: u32, r: u32) -> u32 needs { World }
 }
 
 priv fn calc_equals(mut e: Eval, l: u32, r: u32, want: bool) -> u32 {
-    let owner: u32 = if l == 0 { r } else { l }
-    let same: bool = if e.is_null(l) || r == 0 { e.is_null(l) && e.is_null(r) }
-        else { e.kind(l) is .Scalar && e.kind(r) is .Scalar && glob(e.value(l), e.value(r)) }
-    e.bool_at(owner, same == want)
+    e.bool_at(if l == 0 { r } else { l }, is_equal(e, l, r) == want)
+}
+
+pub fn is_equal(e: Eval, l: u32, r: u32) -> bool {
+    if e.is_null(l) || r == 0 { return e.is_null(l) && e.is_null(r) }
+    e.kind(l) is .Scalar && e.kind(r) is .Scalar && glob(e.value(l), e.value(r))
 }
 
 priv fn op_not(mut e: Eval, c: Ctx) -> Ctx {
@@ -239,8 +241,8 @@ priv fn op_collect_object(mut e: Eval, c: Ctx) -> Ctx needs { World } fails { Ba
         }
         for h in 0..have.len() {
             let id: u32 = if ours { have[h] } else { e.copy_deep(have[h]) }
-            e.t.nodes[id].parent = 0
-            e.t.nodes[id].key = 0
+            e.t.set_parent(id, 0)
+            e.t.set_key(id, 0)
             out.push(id)
         }
     }
@@ -310,7 +312,7 @@ priv fn Eval.can_merge(e: Eval, l: u32, r: u32) -> bool {
 priv fn Eval.multiply_own(mut e: Eval, c: Ctx, l: u32, r: u32, flags: u32) -> u32
     needs { World } fails { Bad, Unsupported } {
     if !e.can_merge(l, r) { return e.multiply(c, l, r, flags)? }
-    if e.t.nodes[r].extra != 0 {
+    if e.t.extra_id(r) != 0 {
         let mine: yaml.Extra = e.t.extra(l)
         let theirs: yaml.Extra = e.t.extra(r)
         let lead: yaml.Text = e.origin(l).lead
@@ -346,7 +348,7 @@ priv fn Eval.merge(mut e: Eval, to: Ctx, r: u32, flags: u32) needs { World } fai
     }
     if e.first(r) == 0 || (kind is .Seq && !deep) { return }
     // what is in the key would end up in the value
-    if e.t.nodes[r].key == yaml.IS_KEY { fail Unsupported { what: "merging a map with a map or list as key" } }
+    if e.t.key(r) == yaml.IS_KEY { fail Unsupported { what: "merging a map with a map or list as key" } }
     let how: u32 = flags & (NO_ALIAS | EXACT | NO_CREATE | OPTIONAL)
     let mark: u64 = e.pool.len()
     e.splat(r, NO_ALIAS | WITH_KEYS | EXACT)?
@@ -357,7 +359,7 @@ priv fn Eval.merge(mut e: Eval, to: Ctx, r: u32, flags: u32) needs { World } fai
         let k: u32 = e.pool[i]
         let s: Step = e.step(k) ?? Step {}
         let from: u64 = e.pool.len()
-        let only_keys: u32 = if e.t.nodes[k].key == yaml.IS_KEY { WITH_KEYS | NO_VALUES } else { 0 }
+        let only_keys: u32 = if e.t.key(k) == yaml.IS_KEY { WITH_KEYS | NO_VALUES } else { 0 }
         if !wide || !e.traverse_wide(to, s, how | only_keys, mut names)? {
             wide = wide && !names.odd
             names.forget()

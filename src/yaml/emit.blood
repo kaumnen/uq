@@ -12,13 +12,8 @@ pub struct Look {
 /// Leaves `out` as it was when it fails.
 pub fn emit(t: Tree, src: [u8], root: u32, look: Look, mut out: std.bytes.Bytes) fails { uq.Bad } {
     let from: u64 = out.len()
-    let p: Printer = Printer {
-        step: std.num.min(std.num.max(look.indent, 2), 9).to_i64(),
-        compact: look.compact,
-        line: from,
-        stack: [PrintLevel {}],
-    }
-    try { p.walk(t, src, root, mut out)? } catch {
+    let p: Printer = Printer.new(root, look, from)
+    try { let _: bool = p.run(t, src, mut out, 0xffff_ffff_ffff)? } catch {
         uq.Bad { msg } => {
             out.truncate(from)
             fail uq.Bad { msg }
@@ -59,12 +54,14 @@ priv struct PrintLevel {
 }
 
 /// Comments wait until some later step prints them, so they live here and not in the nodes.
-priv struct Printer {
+pub struct Printer {
     priv step: i64
     priv compact: bool
-    /// where the current line starts in the output
+    /// where the current line starts in the output, it wraps when that is not there anymore
     priv line: u64
     priv stack: Vec<PrintLevel>
+    /// the node that comes next
+    priv id: u32
     priv indent: i64 = -1
     /// flow collections around us
     priv flow: u32 = 0
@@ -90,6 +87,14 @@ priv struct Printer {
     priv scan: u8 = 0
 }
 
+/// Prints `root` behind `line` bytes that are in the output already.
+pub fn Printer.new(root: u32, look: Look, line: u64) -> Printer {
+    Printer { step: std.num.min(std.num.max(look.indent, 2), 9).to_i64(), compact: look.compact, line: line, stack: [PrintLevel {}], id: root }
+}
+
+/// To call before the output is cleared.
+pub fn Printer.flushed(mut p: Printer, out: std.bytes.Bytes) { p.line = p.line.wrapping_sub(out.len()) }
+
 @inline
 priv fn Printer.end_line(mut p: Printer, mut out: std.bytes.Bytes) {
     out.push_byte('\n')
@@ -100,7 +105,7 @@ priv fn Printer.end_line(mut p: Printer, mut out: std.bytes.Bytes) {
 /// Starts a new line unless this one is still free, and goes to the current indentation.
 priv fn Printer.go_to_indent(mut p: Printer, mut out: std.bytes.Bytes) {
     let want: i64 = if p.indent < 0 { 0 } else { p.indent }
-    let at: i64 = (out.len() - p.line).to_i64()
+    let at: i64 = out.len().wrapping_sub(p.line).to_i64()
     if !p.indention || at > want || (at == want && !p.spaced) {
         p.end_line(mut out)
         at = 0
@@ -185,9 +190,11 @@ priv fn Printer.deeper(mut p: Printer, flow: bool, in_items: bool, compact: bool
     }
 }
 
-priv fn Printer.walk(mut p: Printer, t: Tree, src: [u8], root: u32, mut out: std.bytes.Bytes) fails { uq.Bad } {
-    let id: u32 = root
+/// Prints until all is done, or false when there are `enough` bytes in the output.
+pub fn Printer.run(mut p: Printer, t: Tree, src: [u8], mut out: std.bytes.Bytes, enough: u64) -> bool fails { uq.Bad } {
+    let id: u32 = p.id
     loop {
+        if out.len() >= enough { p.id = id; return false }
         p.node(t, src, id, mut out)?
         // the next node, closing what is done
         loop {
@@ -198,11 +205,11 @@ priv fn Printer.walk(mut p: Printer, t: Tree, src: [u8], root: u32, mut out: std
                 p.foot_comment(t, src, mut out)
                 p.foot_at = -1
                 p.go_to_indent(mut out)
-                return
+                return true
             }
-            if f.next != 0 && !(f.place is .Key && t.nodes[f.next].next == 0) {
+            if f.next != 0 && !(f.place is .Key && t.next(f.next) == 0) {
                 id = f.next
-                p.stack[top].next = t.nodes[id].next
+                p.stack[top].next = t.next(id)
                 break
             }
             p.close(t, src, f, mut out)
@@ -214,11 +221,11 @@ priv fn Printer.walk(mut p: Printer, t: Tree, src: [u8], root: u32, mut out: std
 /// No children, or a key without a value.
 @inline
 priv fn is_hollow(t: Tree, n: Node) -> bool {
-    n.child == 0 || (n.kind is .Map && t.nodes[n.child].next == 0)
+    n.child == 0 || (n.kind is .Map && t.next(n.child) == 0)
 }
 
 priv fn Printer.node(mut p: Printer, t: Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) fails { uq.Bad } {
-    let n: Node = t.nodes[id]
+    let n: Node = t.bare(id)
     let top: u64 = p.stack.len() - 1
     let is_key: bool = p.stack[top].place is .Key
     let no_foot: bool = is_key || p.stack[top].place is .Doc
@@ -461,7 +468,7 @@ priv fn Printer.open(mut p: Printer, top: u64, mut out: std.bytes.Bytes) {
 priv fn Printer.close(mut p: Printer, t: Tree, src: [u8], ended: PrintLevel, mut out: std.bytes.Bytes) {
     let top: u64 = p.stack.len() - 1
     if ended.first { p.open(top, mut out) }
-    let extra: u32 = t.nodes[ended.node].extra
+    let extra: u32 = t.extra_id(ended.node)
     if ended.tail.len > 0 { p.tail = ended.tail }
     if extra != 0 {
         let x: Extra = t.extras[extra]

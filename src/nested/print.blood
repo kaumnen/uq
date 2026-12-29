@@ -15,7 +15,7 @@ pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, lead: [u8], look: Look, mut out
     let w: Writer = Writer { step: std.num.max(look.indent, 1).to_u64(), same: look.same }
     let from: u64 = out.len()
     put_lead(lead, mut out)
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.node(id)
     let x: uq.yaml.Extra = t.extra(id)
     let top: u64 = out.len()
     for note in [x.head, x.line] { put_notes(t.bytes(src, note), 0, false, mut out) }
@@ -88,14 +88,14 @@ priv struct Writer {
 
 /// The lines of a list or map that is not empty.
 priv fn Writer.children(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, depth: u64, mut out: std.bytes.Bytes) fails { uq.Bad } {
-    let map: bool = t.nodes[id].kind is .Map
+    let map: bool = t.kind(id) is .Map
     if map { check_keys(t, src, id)? }
-    let k: u32 = t.nodes[id].child
+    let k: u32 = t.child(id)
     // there is an empty line above, or it is the first one
     let gap: bool = true
     while k != 0 {
-        let v: u32 = if map { t.nodes[k].next } else { k }
-        let next: u32 = t.nodes[v].next
+        let v: u32 = if map { t.next(k) } else { k }
+        let next: u32 = t.next(v)
         let x: uq.yaml.Extra = if map { t.extra(k) } else { uq.yaml.Extra {} }
         let y: uq.yaml.Extra = t.extra(v)
         // nothing can be behind a text, so that goes above it too
@@ -105,9 +105,9 @@ priv fn Writer.children(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, depth: u
         let block: bool = false
         put_spaces(depth, mut out)
         if !map { out.push_byte('-') } else {
-            if !(t.nodes[k].kind is .Scalar) { fail uq.Bad { msg: "keys in NestedText can only be text" } }
-            let key: [u8] = t.bytes(src, t.nodes[k].text)
-            block = is_odd_key(key) || w.same && t.nodes[k].style & uq.yaml.LITERAL != 0
+            if !(t.kind(k) is .Scalar) { fail uq.Bad { msg: "keys in NestedText can only be text" } }
+            let key: [u8] = t.bytes(src, t.text(k))
+            block = is_odd_key(key) || w.same && t.style(k) & uq.yaml.LITERAL != 0
             if block { put_lines(key, ':', depth, mut out) } else { out.push_bytes(key); out.push_byte(':') }
         }
         w.value(t, src, v, block, depth, mut out)?
@@ -122,7 +122,7 @@ priv fn Writer.children(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, depth: u
 
 /// What comes behind `key:` or `-`. With `block` text goes to the next lines, and text from there goes back.
 priv fn Writer.value(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, block: bool, depth: u64, mut out: std.bytes.Bytes) fails { uq.Bad } {
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.node(id)
     let open: [u8] = t.bytes(src, t.margin(id).open)
     let inner: u64 = depth + w.step
     if n.kind is .Scalar {
@@ -178,23 +178,23 @@ priv fn is_odd_key(b: [u8]) -> bool {
 
 /// A reader would not take the same key twice.
 priv fn check_keys(t: uq.yaml.Tree, src: [u8], id: u32) fails { uq.Bad } {
-    let first: u32 = t.nodes[id].child
+    let first: u32 = t.child(id)
     let known: Map<u64, u32> = Map.new()
     let count: u32 = 0
     let k: u32 = first
-    while k != 0 && count <= FEW { count += 1; k = t.nodes[t.nodes[k].next].next }
+    while k != 0 && count <= FEW { count += 1; k = t.next(t.next(k)) }
     k = first
     while k != 0 {
-        let key: [u8] = t.bytes(src, t.nodes[k].text)
+        let key: [u8] = t.bytes(src, t.text(k))
         let same: u32 = first
         if count > FEW {
             let hash: u64 = std.hash.xxh64(key, 0)
             same = known.lookup(hash) ?? k
             if same == k { known.insert(hash, k) }
         }
-        while same != k && !t.bytes(src, t.nodes[same].text).eq(key) { same = if count > FEW { k } else { t.nodes[t.nodes[same].next].next } }
+        while same != k && !t.bytes(src, t.text(same)).eq(key) { same = if count > FEW { k } else { t.next(t.next(same)) } }
         if same != k { fail uq.Bad { msg: "NestedText can't have the key ${uq.shorten(key)} twice" } }
-        k = t.nodes[t.nodes[k].next].next
+        k = t.next(t.next(k))
     }
 }
 
@@ -202,11 +202,11 @@ priv fn check_keys(t: uq.yaml.Tree, src: [u8], id: u32) fails { uq.Bad } {
 
 /// Can all of it be in one line?
 priv fn Writer.fits(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32) -> bool {
-    if !w.same || t.nodes[id].style & uq.yaml.FLOW == 0 { return false }
-    let map: bool = t.nodes[id].kind is .Map
-    let k: u32 = t.nodes[id].child
+    if !w.same || t.style(id) & uq.yaml.FLOW == 0 { return false }
+    let map: bool = t.kind(id) is .Map
+    let k: u32 = t.child(id)
     while k != 0 {
-        let n: uq.yaml.Node = t.nodes[k]
+        let n: uq.yaml.Node = t.node(k)
         let x: uq.yaml.Extra = t.extra(k)
         if x.head.len + x.line.len + x.foot.len + t.margin(k).open.len > 0 { return false }
         if n.kind is .Scalar {
@@ -221,21 +221,21 @@ priv fn Writer.fits(w: Writer, t: uq.yaml.Tree, src: [u8], id: u32) -> bool {
 }
 
 priv fn put_inline(t: uq.yaml.Tree, src: [u8], id: u32, mut out: std.bytes.Bytes) {
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.node(id)
     if n.kind is .Scalar { out.push_bytes(shown(t, src, n)); return }
     let map: bool = n.kind is .Map
     out.push_byte(if map { '{' } else { '[' })
     let k: u32 = n.child
     while k != 0 {
-        if map { out.push_bytes(t.bytes(src, t.nodes[k].text)); out.push_byte(':'); k = t.nodes[k].next }
+        if map { out.push_bytes(t.bytes(src, t.text(k))); out.push_byte(':'); k = t.next(k) }
         let from: u64 = out.len()
         if map { out.push_byte(' ') }
         put_inline(t, src, k, mut out)
         // `[ ]` has one empty text, `[]` has none
         let empty: bool = out.len() == from + (if map { 1 } else { 0 })
         if empty && map { out.truncate(from) }
-        if empty && !map && t.nodes[k].next == 0 && k == n.child { out.push_byte(' ') }
-        k = t.nodes[k].next
+        if empty && !map && t.next(k) == 0 && k == n.child { out.push_byte(' ') }
+        k = t.next(k)
         if k != 0 { out.push_str(", ") }
     }
     out.push_byte(if map { '}' } else { ']' })

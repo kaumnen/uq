@@ -37,16 +37,16 @@ priv enum Which { Head, Line, Both, Foot }
 pub fn emit(t: uq.yaml.Tree, src: [u8], id: u32, lead: [u8], p: Prefs, indent: u32, mut out: std.bytes.Bytes)
     fails { uq.Bad, uq.Unsupported } {
     let w: Writer = Writer { indent: indent.to_u64(), from: out.len(), names: Names.new() }
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.node(id)
     if n.kind is .Map && n.tag == uq.yaml.TAG_MAP {
         let k: u32 = n.child
         while k != 0 {
-            let value: u32 = t.nodes[k].next
-            if is_declaration(t.bytes(src, t.nodes[k].text), p) {
-                w.proc("xml", t.bytes(src, t.nodes[value].text), mut out)?
+            let value: u32 = t.next(k)
+            if is_declaration(t.bytes(src, t.text(k)), p) {
+                w.proc("xml", t.bytes(src, t.text(value)), mut out)?
                 out.push_byte('\n')
             }
-            k = t.nodes[value].next
+            k = t.next(value)
         }
     }
     if lead.len > 0 { put_comment(lead, mut out)?; out.push_byte('\n') }
@@ -68,16 +68,16 @@ priv fn is_declaration(key: [u8], p: Prefs) -> bool {
 priv fn Writer.document(mut w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, p: Prefs, mut out: std.bytes.Bytes)
     fails { uq.Bad, uq.Unsupported } {
     notes(t, src, id, .Both, mut out)?
-    let k: u32 = t.nodes[id].child
+    let k: u32 = t.child(id)
     while k != 0 {
-        let value: u32 = t.nodes[k].next
+        let value: u32 = t.next(k)
         let before: u64 = out.len()
         notes(t, src, k, .Both, mut out)?
         if out.len() > before { out.push_byte('\n') }
-        let name: uq.yaml.Text = t.nodes[k].text
+        let name: uq.yaml.Text = t.text(k)
         let key: [u8] = t.bytes(src, name)
         if !is_declaration(key, p) {
-            let text: [u8] = t.bytes(src, t.nodes[value].text)
+            let text: [u8] = t.bytes(src, t.text(value))
             if std.bytes.starts_with(key, p.proc) {
                 w.proc(key[p.proc.len..key.len], text, mut out)?
                 out.push_byte('\n')
@@ -87,7 +87,7 @@ priv fn Writer.document(mut w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, p: P
             } else { w.element(t, src, value, name, p, mut out)? }
         }
         notes(t, src, k, .Foot, mut out)?
-        k = t.nodes[value].next
+        k = t.next(value)
     }
     notes(t, src, id, .Foot, mut out)?
 }
@@ -100,7 +100,7 @@ priv fn Writer.element(mut w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, name:
     while stack.len() > 0 {
         let top: u64 = stack.len() - 1
         let f: Frame = stack[top]
-        let map: bool = t.nodes[f.node].kind is .Map
+        let map: bool = t.kind(f.node) is .Map
         if f.key != 0 { notes(t, src, f.key, .Foot, mut out)? }
         if f.next == 0 {
             stack.truncate(top)
@@ -109,22 +109,22 @@ priv fn Writer.element(mut w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, name:
             continue
         }
         if !map {
-            stack[top].next = t.nodes[f.next].next
+            stack[top].next = t.next(f.next)
             w.enter(t, src, f.next, f.name, p, mut stack, mut out)?
             continue
         }
-        let value: u32 = t.nodes[f.next].next
-        stack[top].next = t.nodes[value].next
+        let value: u32 = t.next(f.next)
+        stack[top].next = t.next(value)
         stack[top].key = f.next
         notes(t, src, f.next, .Both, mut out)?
-        let key: uq.yaml.Text = t.nodes[f.next].text
+        let key: uq.yaml.Text = t.text(f.next)
         let b: [u8] = t.bytes(src, key)
-        let text: [u8] = t.bytes(src, t.nodes[value].text)
+        let text: [u8] = t.bytes(src, t.text(value))
         if std.bytes.starts_with(b, p.proc) { w.proc(b[p.proc.len..b.len], text, mut out)? }
         else if b.eq(p.directive) { put_directive(text, mut out)? }
         else if b.eq(p.content) {
             notes(t, src, value, .Both, mut out)?
-            escape(shown(t, src, t.nodes[value]), false, mut out)
+            escape(shown(t, src, t.node(value)), false, mut out)
             notes(t, src, value, .Foot, mut out)?
         } else if !std.bytes.starts_with(b, p.attribute) { w.enter(t, src, value, key, p, mut stack, mut out)? }
     }
@@ -134,7 +134,7 @@ priv fn Writer.element(mut w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, name:
 @inline
 priv fn Writer.enter(mut w: Writer, t: uq.yaml.Tree, src: [u8], id: u32, name: uq.yaml.Text, p: Prefs,
     mut stack: Vec<Frame>, mut out: std.bytes.Bytes) fails { uq.Bad, uq.Unsupported } {
-    let n: uq.yaml.Node = t.nodes[id]
+    let n: uq.yaml.Node = t.node(id)
     let b: [u8] = t.bytes(src, name)
     match n.kind {
         .Scalar => {
@@ -178,33 +178,33 @@ priv fn is_attribute(key: [u8], p: Prefs) -> bool {
 }
 
 priv fn check_attributes(t: uq.yaml.Tree, src: [u8], map: u32, p: Prefs) fails { uq.Bad, uq.Unsupported } {
-    let k: u32 = t.nodes[map].child
+    let k: u32 = t.child(map)
     while k != 0 {
-        let value: u32 = t.nodes[k].next
-        if is_attribute(t.bytes(src, t.nodes[k].text), p) {
-            match t.nodes[value].kind {
+        let value: u32 = t.next(k)
+        if is_attribute(t.bytes(src, t.text(k)), p) {
+            match t.kind(value) {
                 .Scalar => {}
                 .Alias => fail uq.Unsupported { what: "an alias in XML" }
                 _ => fail uq.Bad { msg: "cannot use a map or list as attribute, only scalars are supported" }
             }
         }
-        k = t.nodes[value].next
+        k = t.next(value)
     }
 }
 
 priv fn attributes(t: uq.yaml.Tree, src: [u8], map: u32, p: Prefs, mut out: std.bytes.Bytes) {
-    let k: u32 = t.nodes[map].child
+    let k: u32 = t.child(map)
     while k != 0 {
-        let value: u32 = t.nodes[k].next
-        let key: [u8] = t.bytes(src, t.nodes[k].text)
+        let value: u32 = t.next(k)
+        let key: [u8] = t.bytes(src, t.text(k))
         if is_attribute(key, p) && key.len > p.attribute.len {
             out.push_byte(' ')
             out.push_bytes(key[p.attribute.len..key.len])
             out.push_str("=\"")
-            escape(shown(t, src, t.nodes[value]), true, mut out)
+            escape(shown(t, src, t.node(value)), true, mut out)
             out.push_byte('"')
         }
-        k = t.nodes[value].next
+        k = t.next(value)
     }
 }
 
@@ -299,7 +299,7 @@ priv fn is_directive(b: [u8]) -> bool {
 /// Prints comments of a node.
 @inline
 priv fn notes(t: uq.yaml.Tree, src: [u8], id: u32, which: Which, mut out: std.bytes.Bytes) fails { uq.Bad } {
-    if t.nodes[id].extra != 0 { some_notes(t, src, id, which, mut out)? }
+    if t.extra_id(id) != 0 { some_notes(t, src, id, which, mut out)? }
 }
 
 priv fn some_notes(t: uq.yaml.Tree, src: [u8], id: u32, which: Which, mut out: std.bytes.Bytes) fails { uq.Bad } {

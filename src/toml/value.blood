@@ -68,7 +68,7 @@ priv fn Reader.key_part(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> uq.yam
     let c: u8 = byte_at(src, r.at)
     if c != '"' && c != '\'' {
         let from: u64 = r.at
-        while is_bare(byte_at(src, r.at)) { r.at += 1 }
+        r.at = bare_end(src, from)
         if r.at == from { fail r.bad(src, "expected a key") }
         return range(from, r.at)
     }
@@ -85,9 +85,18 @@ priv fn is_bare(c: u8) -> bool {
 
 /// Adds a value as a node that has no place yet.
 priv fn Reader.value(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u32 fails { uq.Bad, uq.Unsupported } {
-    let at: u64 = r.at
+    if byte_at(src, r.at) == '[' && !r.spans.copied && (r.table.len() + r.path.len()) * 2 + r.arrays < MAX_LEVELS {
+        let id: u32 = t.len().to_u32()
+        let end: u64 = r.simple_list(src, mut t, r.at)
+        if end != 0 { r.at = end; return id }
+    }
+    if !r.spans.on { return r.any_value(src, mut t)? }
+    let i: u64 = r.spans.places.len()
+    // its node is the first one that comes
+    r.spans.add_place(t.len().to_u32(), r.at, 0)
     let id: u32 = r.any_value(src, mut t)?
-    if r.spans.on { r.spans.add_value(mut t, id, at, r.at) }
+    r.spans.places[i].end = r.at.to_u32()
+    if r.spans.copied { t.set_pos(id, r.spans.places[i].at) }
     id
 }
 
@@ -103,7 +112,7 @@ priv fn Reader.any_value(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u32 f
         else if c == 'f' { uq.yaml.Node { text: r.word(src, "false")?, tag: uq.yaml.TAG_BOOL } }
         else if is_digit(c) && is_date(src, r.at) { r.date(src)? }
         else { r.number(src, mut t)? }
-    t.add(n)
+    t.add_leaf(n.text, n.tag, 0, uq.yaml.NO_POS)
 }
 
 priv fn Reader.word(mut r: Reader, src: [u8], word: [u8]) -> uq.yaml.Text fails { uq.Bad } {
@@ -117,7 +126,7 @@ priv fn Reader.word(mut r: Reader, src: [u8], word: [u8]) -> uq.yaml.Text fails 
 
 priv fn Reader.array(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u32 fails { uq.Bad, uq.Unsupported } {
     let mark: u64 = r.made.len()
-    let seq: u32 = t.add(uq.yaml.Node { kind: .Seq, tag: uq.yaml.TAG_SEQ })
+    let seq: u32 = t.add_bare(uq.yaml.Node { kind: .Seq, tag: uq.yaml.TAG_SEQ })
     let last: u32 = 0
     // the first comment behind the item before is the head comment of the next one, `Margin` has all of them
     let note: uq.yaml.Text = uq.yaml.Text {}
@@ -175,7 +184,7 @@ priv fn put_behind(mut t: uq.yaml.Tree, seq: u32, last: u32, text: uq.yaml.Text)
 }
 
 priv fn Reader.inline_table(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u32 fails { uq.Bad, uq.Unsupported } {
-    let map: u32 = t.add(uq.yaml.Node { kind: .Map, tag: uq.yaml.TAG_MAP, style: uq.yaml.INLINE })
+    let map: u32 = t.add_bare(uq.yaml.Node { kind: .Map, tag: uq.yaml.TAG_MAP, style: uq.yaml.INLINE })
     let after: bool = false
     let from: u64 = r.path.len()
     let mark: u64 = r.made.len()
@@ -216,9 +225,9 @@ priv fn Reader.inline_table(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u3
             let f: uq.yaml.Found = r.keys.find(t, src, at, r.path[i])
             let end: bool = i + 1 == r.path.len()
             if f.key != 0 {
-                let old: u32 = t.nodes[f.key].next
+                let old: u32 = t.next(f.key)
                 // `b.c = 1, b.d = 2`
-                if !end && t.nodes[old].kind is .Map && t.nodes[old].style & uq.yaml.BLOCK != uq.yaml.INLINE { at = old; continue }
+                if !end && t.kind(old) is .Map && t.style(old) & uq.yaml.BLOCK != uq.yaml.INLINE { at = old; continue }
                 r.odd = true
                 r.tangled = true
                 f.last = last_value(t, at)
@@ -241,14 +250,14 @@ priv fn Reader.inline_table(mut r: Reader, src: [u8], mut t: uq.yaml.Tree) -> u3
 }
 
 priv fn last_value(t: uq.yaml.Tree, map: u32) -> u32 {
-    let v: u32 = t.nodes[t.nodes[map].child].next
-    while t.nodes[v].next != 0 { v = t.nodes[t.nodes[v].next].next }
+    let v: u32 = t.next(t.child(map))
+    while t.next(v) != 0 { v = t.next(t.next(v)) }
     v
 }
 
 /// A map that a dotted key asks for.
 pub fn Reader.make_map(mut r: Reader, mut t: uq.yaml.Tree) -> u32 {
-    let id: u32 = t.add(uq.yaml.Node { kind: .Map, text: r.null })
+    let id: u32 = t.add_bare(uq.yaml.Node { kind: .Map, text: r.null })
     r.made.push(id)
     id
 }
@@ -257,7 +266,7 @@ pub fn Reader.make_map(mut r: Reader, mut t: uq.yaml.Tree) -> u32 {
 pub fn Reader.settle(mut r: Reader, mut t: uq.yaml.Tree, mark: u64) {
     for i in mark..r.made.len() {
         // another value may be there by now
-        if t.nodes[r.made[i]].kind is .Map { t.nodes[r.made[i]].text = uq.yaml.Text {} }
+        if t.kind(r.made[i]) is .Map { t.set_text(r.made[i], uq.yaml.Text {}) }
     }
     r.made.truncate(mark)
 }
@@ -390,7 +399,8 @@ pub fn Reader.comment(mut r: Reader, src: [u8]) -> uq.yaml.Text fails { uq.Bad }
     if r.at < src.len && c != '\n' && !(c == '\r' && byte_at(src, r.at + 1) == '\n') {
         fail r.bad(src, "a character that TOML does not allow")
     }
-    if r.spans.on { r.spans.comments.push(range(from, r.at)) }
+    r.noted = true
+    if r.spans.on || r.spans.light { r.spans.comments.push(range(from, r.at)) }
     range(from, r.at)
 }
 

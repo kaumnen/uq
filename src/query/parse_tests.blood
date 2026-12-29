@@ -48,7 +48,7 @@ test "slices get their missing ends" {
     assert p.root.op == .Index && p.root.flags == OPTIONAL && exp_left(p, p.root).op == .Path
     let pair: Exp = exp_right(p, exp_right(p, p.root))
     assert pair.op == .CreateMap && exp_right(p, pair).op == .Length
-    let zero: yaml.Node = p.t.nodes[exp_left(p, pair).node]
+    let zero: yaml.Node = p.t.node(exp_left(p, pair).node)
     assert zero.tag == yaml.TAG_INT && p.t.bytes("", zero.text).eq("0")
 }
 

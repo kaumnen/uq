@@ -34,7 +34,46 @@ pub fn Printer.node(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std.s
     }
 }
 
+/// Can `stream` print this one?
+pub fn Printer.can_stream(p: Printer, e: Eval, id: u32, o: Opts) -> bool {
+    !p.files && !p.colors && !o.nul && !(e.kind(id) is .Scalar) && (o.output == Format.Yaml || o.output == Format.Json && !p.notes)
+}
+
+/// `node` that writes out what it has from time to time.
+pub fn Printer.stream(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std.sys.Stdio } fails { Bad, Unsupported, std.sys.IoError } {
+    let from: u64 = p.out.len()
+    let late: bool = false
+    try {
+        let how: How = p.begin(mut e, id, o)?
+        if o.output == Format.Json {
+            let w: json.Walk = json.Walk.new(id, how.indent)
+            while !w.run(e.t, e.src.view_of(), mut p.out, ENOUGH)? { flush(mut p)?; late = true }
+            p.out.push_byte('\n')
+        } else {
+            put_lead(mut p.out, e.text(e.origin(id).lead), how.no_doc)
+            let w: yaml.Printer = yaml.Printer.new(id, how.look, p.out.len())
+            while !w.run(e.t, e.src.view_of(), mut p.out, ENOUGH)? { w.flushed(p.out); flush(mut p)?; late = true }
+            put_lead(mut p.out, e.text(e.t.extra(id).foot), how.no_doc)
+        }
+    } catch {
+        Bad { msg } => {
+            if late || p.out.len() - from >= 4096 { fail Unsupported { what: "errors late in the output" } }
+            p.out.truncate(from)
+            fail Bad { msg: msg }
+        }
+        _ => ?
+    }
+}
+
 priv fn Printer.whole(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std.sys.Env } fails { Bad, Unsupported } {
+    let how: How = p.begin(mut e, id, o)?
+    let from: u64 = p.out.len()
+    e.write(id, how, mut p.out)?
+    end(mut p, from, o)?
+}
+
+/// What comes before a result.
+priv fn Printer.begin(mut p: Printer, mut e: Eval, id: u32, o: Opts) -> How fails { Bad, Unsupported } {
     let home: yaml.Origin = e.home(id)
     if !p.started { p.started = true; p.first_file = home.file; p.last_doc = home.doc }
     let tag: u16 = e.tag(id)
@@ -49,7 +88,6 @@ priv fn Printer.whole(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std
         // it would get lost
         fail Unsupported { what: "--nul-output with maps and lists in this format" }
     }
-    let from: u64 = p.out.len()
     let how: How = o.how()
     how.colors = p.colors
     if p.notes && how.format == Format.Json { how.format = .Jsonc }
@@ -58,14 +96,13 @@ priv fn Printer.whole(mut p: Printer, mut e: Eval, id: u32, o: Opts) needs { std
         // text alone is no NestedText file
         if how.format == Format.Nested { how.unwrap = false }
     }
-    e.write(id, how, mut p.out)?
-    end(mut p, from, o)?
+    how
 }
 
 /// Is it all of a document that was read?
 priv fn Eval.is_document(e: Eval, id: u32) -> bool {
     let o: yaml.Origin = e.origin(id)
-    e.t.nodes[id].parent == 0 && o.line != 0 && !o.made
+    e.t.top(id) == id && o.line != 0 && !o.made
 }
 
 /// Lists in TOML and HCL and single rows in CSV can be printed, but they are no files.
