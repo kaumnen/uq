@@ -92,6 +92,39 @@ args:
 - --debug
 ```
 
+An alias needs its anchor above it. When you delete the anchor, rename it or move it further down, the aliases still get their value:
+
+```yaml jobs.yaml
+defaults: &defaults
+  image: alpine
+  retries: 2
+
+test:
+  <<: *defaults
+  retries: 5
+
+build: *defaults
+deploy: *defaults
+```
+
+```sh
+uq -i 'del(.defaults)' jobs.yaml
+cat jobs.yaml
+```
+
+```yaml
+test:
+  image: alpine
+  retries: 5
+
+build: &defaults
+  image: alpine
+  retries: 2
+deploy: *defaults
+```
+
+`-i` fails and leaves the file alone when there is no value for an alias, like after `.build alias = "nope"`. Without `-i`, `*defaults` is printed as it is.
+
 These print the whole file again:
 
 - `--reformat`, `-P`, `-I`, `-c`, `-N` and `-0`

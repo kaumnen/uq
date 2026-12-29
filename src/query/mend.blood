@@ -1,0 +1,272 @@
+/// Aliases for `-i`: in a file each `*x` needs an `&x` above it. An expression can remove that one, give it another name or
+/// move it further down.
+namespace uq
+
+/// The anchors of a file.
+pub struct Mend {
+    /// the last node above with this anchor
+    priv above: Map<str, u32> = Map.new()
+    /// the same for earlier documents, 0 when its node is gone
+    priv earlier: Map<str, u32> = Map.new()
+    /// the nodes with anchors in this document
+    priv here: Map<u32, bool> = Map.new()
+    /// the first one with a name
+    priv by_name: Map<str, u32> = Map.new()
+    /// by the place in the input, copies still have it
+    priv by_pos: Map<u32, u32> = Map.new()
+    /// nodes that gave their value to an alias above them, and the other way round
+    priv moved: Map<u32, u32> = Map.new()
+    priv source: Map<u32, u32> = Map.new()
+    /// aliases of the last document that are values now
+    priv taken: Vec<u32> = []
+    /// where the documents start in the input
+    priv starts: Vec<u32> = []
+}
+
+/// Gives every alias in a document an anchor above it that has its value.
+pub fn Eval.mend(mut e: Eval, mut m: Mend, root: u32) fails { Bad, Unsupported } {
+    m.here = Map.new()
+    m.by_name = Map.new()
+    m.by_pos = Map.new()
+    m.moved = Map.new()
+    m.taken.clear()
+    let aliases: bool = e.find_anchors(root, mut m)
+    if !aliases && m.here.len() == 0 { return }
+    e.mend_node(root, mut m)?
+    let above: Map<str, u32> = std.mem.replace(mut m.above, Map.new())
+    above.for_each(|name, node| { m.earlier.insert(name.clone(), node) })
+}
+
+/// To call when the nodes of earlier documents are gone.
+pub fn Mend.forget(mut m: Mend) {
+    m.earlier.for_each_mut(|_, mut node| { node = 0 })
+    m.source = Map.new()
+}
+
+/// To call for every document that is read.
+pub fn Mend.starts_at(mut m: Mend, pos: u32) { m.starts.push(pos) }
+
+/// Was the anchor in an earlier document of the input than the alias?
+priv fn Mend.were_apart(m: Mend, anchor: u32, alias: u32) -> bool {
+    if alias >= yaml.FAR_POS { return false }
+    for i in 0..m.starts.len() { if anchor < m.starts[i] && m.starts[i] <= alias { return true } }
+    false
+}
+
+/// Fills the maps, and is there an alias?
+priv fn Eval.find_anchors(e: Eval, id: u32, mut m: Mend) -> bool {
+    if e.kind(id) is .Alias { return true }
+    if e.t.nodes[id].extra != 0 && e.t.extra(id).anchor.len > 0 {
+        let name: str = e.anchor_name(id)
+        m.here.insert(id, true)
+        if m.by_name.lookup(name) is .None { m.by_name.insert(name, id) }
+        let pos: u32 = e.t.nodes[id].pos
+        if pos < yaml.FAR_POS && m.by_pos.lookup(pos) is .None { m.by_pos.insert(pos, id) }
+    }
+    let aliases: bool = false
+    let k: u32 = e.first(id)
+    while k != 0 {
+        if e.t.nodes[k].extra != 0 || !(e.kind(k) is .Scalar) { if e.find_anchors(k, mut m) { aliases = true } }
+        k = e.next(k)
+    }
+    aliases
+}
+
+priv fn Eval.anchor_name(e: Eval, id: u32) -> str { std.text.from_utf8_lossy(e.text(e.t.extra(id).anchor)) }
+
+/// In the order in which it is printed.
+priv fn Eval.mend_node(mut e: Eval, id: u32, mut m: Mend) fails { Bad, Unsupported } {
+    if e.kind(id) is .Alias { if !e.finds_anchor(id, mut m)? { e.take_value(id, mut m)? } }
+    if e.kind(id) is .Alias { return }
+    if e.t.nodes[id].extra != 0 && e.t.extra(id).anchor.len > 0 {
+        let name: str = e.anchor_name(id)
+        if m.above.lookup(name) is .Some(at) { if m.moved.lookup(id) == .Some(at) || e.is_again(id, at, m)? { return e.point_to(id, at)? } }
+        m.above.insert(name, id)
+    }
+    if e.first(id) == 0 { return }
+    if e.depth >= MAX_DEPTH { fail Unsupported { what: "nodes this deep" } }
+    e.depth += 1
+    let map: bool = e.kind(id) is .Map
+    let k: u32 = e.first(id)
+    while k != 0 {
+        if map && e.tag(k) == yaml.TAG_MERGE {
+            let v: u32 = e.next(k)
+            let open: bool = false
+            for item in e.merged_by(v) { if e.kind(item) is .Alias && !e.finds_anchor(item, mut m)? { open = true } }
+            if open { k = e.write_out(id, k, m)?; continue }
+        }
+        e.mend_node(k, mut m)?
+        k = e.next(k)
+    }
+    e.depth -= 1
+}
+
+/// Is it another copy of the value that an alias took over?
+priv fn Eval.is_again(e: Eval, id: u32, at: u32, m: Mend) -> bool fails { Unsupported } {
+    let .Some(from) = m.source.lookup(at) else { return false }
+    let pos: u32 = e.t.nodes[id].pos
+    pos < yaml.FAR_POS && pos == e.t.nodes[from].pos && e.same(id, at)?
+}
+
+/// What stands behind a `<<`.
+priv fn Eval.merged_by(e: Eval, v: u32) -> Vec<u32> { if e.kind(v) is .Seq { e.children(v) } else { [v] } }
+
+/// Does the alias lead to its value when the file is read again? It gets the new name of the anchor when that has one.
+priv fn Eval.finds_anchor(mut e: Eval, id: u32, mut m: Mend) -> bool fails { Unsupported } {
+    let to: u32 = e.t.nodes[id].child
+    let set: bool = e.pointed.contains(e.t.nodes[id].text)
+    let found: Option<u32> = m.above.lookup_bytes(e.value(id))
+    // other programs only find those in the same document, so only aliases that did without before
+    if found is .None && !set && (to == 0 || m.were_apart(e.t.nodes[to].pos, e.t.nodes[id].pos)) { found = m.earlier.lookup_bytes(e.value(id)) }
+    if found is .Some(at) {
+        if to == 0 || set || at == 0 { return true }
+        let real: u32 = m.source.lookup(at) ?? at
+        // the file can have this anchor twice
+        let other: bool = e.is_apart(real, to) && e.text(e.t.extra(to).anchor).eq(e.value(id))
+        if !other || e.same(real, to)? { return true }
+    }
+    let home: u32 = e.source_of(id, m)
+    if home == 0 || m.here.lookup(home) is .None || m.above.lookup(e.anchor_name(home)) != .Some(home) { return false }
+    e.touch(id)?
+    e.t.nodes[id].text = e.t.extra(home).anchor
+    true
+}
+
+/// Are these two nodes from different places in the same file?
+priv fn Eval.is_apart(e: Eval, a: u32, b: u32) -> bool {
+    let x: u32 = e.t.nodes[a].pos
+    let y: u32 = e.t.nodes[b].pos
+    !e.opts.together && x < yaml.FAR_POS && y < yaml.FAR_POS && x != y
+}
+
+/// The node an alias stands for: the one in this document, or what is left of it when it is gone. 0 when there never was one.
+priv fn Eval.source_of(e: Eval, id: u32, m: Mend) -> u32 {
+    let to: u32 = e.t.nodes[id].child
+    let named: u32 = m.by_name.lookup_bytes(e.value(id)) ?? 0
+    if to == 0 || e.pointed.contains(e.t.nodes[id].text) { return named }
+    if m.here.lookup(to) is .Some(_) { return to }
+    let pos: u32 = e.t.nodes[to].pos
+    if pos < yaml.FAR_POS { if m.by_pos.lookup(pos) is .Some(copy) { return copy } }
+    if named != 0 && !e.is_apart(named, to) { named } else { to }
+}
+
+/// `source_of`, but never an alias.
+priv fn Eval.value_of(e: Eval, id: u32, m: Mend) -> u32 fails { Bad } {
+    let to: u32 = e.source_of(id, m)
+    for _ in 0..100 { if to != 0 && e.kind(to) is .Alias { to = e.t.nodes[to].child } }
+    if to == 0 || e.kind(to) is .Alias {
+        let name: str = std.text.from_utf8_lossy(e.value(id))
+        fail Bad { msg: "nothing was changed, the file would have the alias *$name without an anchor &$name" }
+    }
+    to
+}
+
+/// An alias becomes the value it stands for, with the anchor.
+priv fn Eval.take_value(mut e: Eval, id: u32, mut m: Mend) fails { Bad, Unsupported } {
+    let home: u32 = e.source_of(id, m)
+    let from: u32 = e.value_of(id, m)?
+    let here: bool = m.here.lookup(home) is .Some(_)
+    e.touch(id)?
+    let x: yaml.Extra = e.t.extra(id)
+    x.anchor = if here { e.t.extra(home).anchor } else { e.t.nodes[id].text }
+    // `id` can be inside of it
+    let copy: yaml.Node = e.t.nodes[e.copy_deep(from)]
+    e.t.set_extra(id, x)
+    e.t.nodes[id].kind = copy.kind
+    e.t.nodes[id].style = copy.style
+    e.t.nodes[id].tag = copy.tag
+    e.t.nodes[id].text = copy.text
+    e.t.nodes[id].child = copy.child
+    let k: u32 = e.first(id)
+    while k != 0 { e.t.nodes[k].parent = id; k = e.next(k) }
+    m.source.insert(id, from)
+    m.taken.push(id)
+    if here { m.moved.insert(home, id) }
+}
+
+/// To call before a document is printed as a whole: the comment behind an alias goes above when a map or list is there now.
+/// The printer would put it behind the next key.
+pub fn Eval.lift_notes(mut e: Eval, m: Mend) {
+    for i in 0..m.taken.len() {
+        let id: u32 = m.taken[i]
+        let x: yaml.Extra = e.t.extra(id)
+        if x.line.len == 0 || e.first(id) == 0 || e.t.nodes[id].style & yaml.FLOW != 0 { continue }
+        let key: u32 = e.t.nodes[id].key
+        let to: u32 = if key == 0 || key >= yaml.IS_KEY { id } else { key }
+        let line: yaml.Text = x.line
+        x.line = yaml.Text {}
+        e.t.set_extra(id, x)
+        let above: yaml.Extra = e.t.extra(to)
+        let all: std.bytes.Bytes = std.bytes.Bytes.new()
+        if above.head.len > 0 { all.push_bytes(e.text(above.head)); all.push_byte('\n') }
+        all.push_bytes(e.text(line))
+        above.head = e.t.keep(all.view_of())
+        e.t.set_extra(to, above)
+    }
+}
+
+/// A node whose value is in `to` now becomes an alias of that.
+priv fn Eval.point_to(mut e: Eval, id: u32, to: u32) fails { Unsupported } {
+    e.touch(id)?
+    let x: yaml.Extra = e.t.extra(id)
+    let name: yaml.Text = x.anchor
+    x.anchor = yaml.Text {}
+    e.t.set_extra(id, x)
+    // keys stay readable
+    if e.t.nodes[id].key == yaml.IS_KEY { return }
+    e.t.nodes[id].kind = .Alias
+    e.t.nodes[id].text = name
+    e.t.nodes[id].child = to
+    e.t.nodes[id].tag = yaml.TAG_AUTO
+    e.t.nodes[id].style = 0
+}
+
+/// Puts the keys that `key` merges into the map in its place, those that are there win. Gives what comes next in the map.
+/// The value could move there with its anchor, but not everything that reads yaml takes that.
+priv fn Eval.write_out(mut e: Eval, map: u32, key: u32, m: Mend) -> u32 fails { Bad, Unsupported } {
+    e.touch(map)?
+    let value: u32 = e.next(key)
+    let after: u32 = e.next(value)
+    let old: Vec<u32> = e.children(map)
+    let new: Vec<u32> = []
+    for item in e.merged_by(value) { e.merge_into(mut new, old, item, m, 0)? }
+    for i in 0..new.len() { let c: u32 = e.copy_deep(new[i]); e.drop_extras(c); new[i] = c }
+    if new.len() > 0 {
+        e.t.nodes[new[0]].extra = e.t.nodes[key].extra
+        if e.kind(new[1]) is .Scalar && e.kind(value) is .Alias { e.t.nodes[new[1]].extra = e.t.nodes[value].extra }
+    }
+    e.t.nodes[map].child = 0
+    let w: Tail = Tail { parent: map }
+    for i in 0..old.len() / 2 {
+        if old[i * 2] != key { e.link(mut w, old[i * 2]); e.link(mut w, old[i * 2 + 1]); continue }
+        for j in 0..new.len() / 2 { e.link_pair(mut w, new[j * 2], new[j * 2 + 1]) }
+    }
+    if new.len() > 0 { new[0] } else { after }
+}
+
+/// Adds the pairs of a merged map to `new`, without keys that are there or in `own`.
+priv fn Eval.merge_into(e: Eval, mut new: Vec<u32>, own: Vec<u32>, item: u32, m: Mend, level: u32) fails { Bad, Unsupported } {
+    if level > 100 { fail Unsupported { what: "merging a map that merges itself" } }
+    let from: u32 = if e.kind(item) is .Alias { e.value_of(item, m)? } else { item }
+    if !(e.kind(from) is .Map) {
+        fail Bad { msg: "can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got sequence containing ${e.tag_name(from)}" }
+    }
+    let pairs: Vec<u32> = e.children(from)
+    let all: Vec<u32> = []
+    for i in 0..pairs.len() / 2 {
+        if e.tag(pairs[i * 2]) != yaml.TAG_MERGE { all.push(pairs[i * 2]); all.push(pairs[i * 2 + 1]); continue }
+        for more in e.merged_by(pairs[i * 2 + 1]) { e.merge_into(mut all, pairs, more, m, level + 1)? }
+    }
+    for i in 0..all.len() / 2 {
+        if e.has_key(own, own.len(), all[i * 2]) || e.has_key(new, new.len(), all[i * 2]) { continue }
+        new.push(all[i * 2])
+        new.push(all[i * 2 + 1])
+    }
+}
+
+/// No comments and anchors, they are still at the old place.
+priv fn Eval.drop_extras(mut e: Eval, id: u32) {
+    e.t.nodes[id].extra = 0
+    let k: u32 = e.first(id)
+    while k != 0 { e.drop_extras(k); k = e.next(k) }
+}

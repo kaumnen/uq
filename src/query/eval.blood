@@ -54,6 +54,8 @@ pub struct Eval {
     priv slots_used: u64 = 0
     /// a map or list became an alias, what was in it is gone
     priv hollow: bool = false
+    /// names that `alias =` gave to aliases
+    priv pointed: Vec<yaml.Text> = []
     /// a list tagged as null became a map, with half a pair at its end
     priv half: bool = false
     /// of `explode`
@@ -110,6 +112,7 @@ pub fn Eval.clear(mut e: Eval, keep: bool) {
     e.shared.clear()
     e.keyed_keys = false
     e.hollow = false
+    e.pointed.clear()
     e.half = false
     e.depth = 0
     e.scope = Scope {}

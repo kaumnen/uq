@@ -118,6 +118,7 @@ priv fn Eval.set_attr(mut e: Eval, id: u32, x: Exp, text: yaml.Text) fails { Bad
             if !(e.kind(id) is .Alias) { e.t.nodes[id].child = 0; e.t.nodes[id].tag = e.tag(id) }
             e.t.nodes[id].kind = .Alias
             e.t.nodes[id].text = text
+            e.pointed.push(text)
         }
         _ => {
             let more: yaml.Extra = e.t.extra(id)
@@ -376,7 +377,7 @@ priv fn Eval.expand_merge(mut e: Eval, map: u32) fails { Bad, Unsupported } {
 }
 
 /// Is one of the keys in the first `n` of `list` the same as `key`?
-priv fn Eval.has_key(e: Eval, list: Vec<u32>, n: u64, key: u32) -> bool {
+pub fn Eval.has_key(e: Eval, list: Vec<u32>, n: u64, key: u32) -> bool {
     for i in 0..n / 2 { if e.value(list[i * 2]).eq(e.value(key)) { return true } }
     false
 }

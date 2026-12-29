@@ -72,6 +72,9 @@ priv struct Work {
     /// the same for TOML and INI, and the new text of the file
     priv by_spans: bool = false
     priv edited: Option<std.bytes.Bytes> = .None
+    /// `-i` in YAML: aliases get an anchor again when theirs is gone
+    priv mends: bool = false
+    priv mend: Mend = Mend {}
     /// comments of TOML files that have nothing else
     priv only: Vec<u8> = []
     /// the root of the first document as it was read
@@ -106,7 +109,10 @@ priv fn wants_spans(o: Opts) -> bool {
 
 /// With `edits`, `-i` changes only parts of the file where it can.
 pub fn Work.new(o: Opts, edits: bool) -> Work {
-    Work { e: Eval.new(), p: Printer.new(), keep: keep.Keep.new(edits && wants_edits(o)), by_rows: edits && wants_rows(o), by_spans: edits && wants_spans(o) }
+    Work {
+        e: Eval.new(), p: Printer.new(), keep: keep.Keep.new(edits && wants_edits(o)), by_rows: edits && wants_rows(o)
+        by_spans: edits && wants_spans(o), mends: edits && o.in_place && o.output == Format.Yaml
+    }
 }
 
 /// A null for files that have nothing but comments.
@@ -139,6 +145,7 @@ priv fn compare(mut w: Work, r: Ctx) {
 priv fn results(mut w: Work, roots: Vec<u32>, o: Opts) needs { World, Posix } fails { Bad, Unsupported } {
     let c: Ctx = w.e.list(Ctx {}, roots)
     let r: Ctx = run(mut w.e, c, w.exp)?
+    if w.mends { for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; w.e.mend(mut w.mend, id)? } }
     compare(mut w, r)
     if o.output != Format.Yaml {
         // the others have no aliases
@@ -160,6 +167,7 @@ priv fn print_all(mut w: Work, r: Ctx, o: Opts) needs { World, Posix } fails { B
         w.edited = by_spans(mut w, w.e.pool[r.at], o)?
         if w.edited is .Some(_) { return }
     }
+    if w.mends { w.e.lift_notes(w.mend) }
     // the same as `Tree.expect`
     if w.p.out.len() == 0 { w.p.out.reserve(std.num.min(w.e.src.len() * 2, 1 << 30)) }
     for i in 0..r.len {
@@ -253,7 +261,7 @@ priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
         together: o.together
     }
     loop {
-        if !o.together && w.late is .None { w.e.clear(parser.has_anchors()) }
+        if !o.together && w.late is .None { w.e.clear(parser.has_anchors()); if !parser.has_anchors() { w.mend.forget() } }
         let extras: u64 = w.e.t.extras.len()
         let root: Option<u32> = match o.input {
             .Yaml => parser.next(w.e.src.view_of(), mut w.e.t)?
@@ -282,6 +290,7 @@ priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
         at.lead = if lead.text.len() > 0 { w.e.t.keep(lead.text.view_of()) } else { yaml.Text {} }
         w.e.set_origin(id, at)
         if index == 0 && at.doc == 0 { w.root = id }
+        if w.mends { w.mend.starts_at(w.e.t.nodes[id].pos) }
         if w.by_rows {
             let p: Printer = Printer.new()
             try { p.node(mut w.e, id, o)?; w.before = .Some(p.out) } catch {

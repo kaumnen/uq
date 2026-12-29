@@ -184,6 +184,22 @@ FILES = [
     ("b:   1 # one\na:   1\nb:   2 # two\n", "sort_keys(.)", "a:   1\nb:   1 # one\nb:   2 # two\n"),
     ("a: 1\nb:\n ? c:\n    - 1\n    - 2", '.b = "x"', "a: 1\nb: x\n"),
     ("args:\n- a\n# - b\n\nx:   1\n", '.args = {"c": 1}', "args:\n  c: 1\n# - b\n\nx:   1\n"),
+    # an alias that has no anchor above it now
+    ("a: &x 1 # one\nb:   *x # two\nc: *x\n", "del(.a)", "b:   &x 1 # two\nc: *x\n"),
+    ("a: &x\n  k: 1 # in\n  l:\n  - 1\nb: *x\nc: [*x, 2]\n", "del(.a)", "b: &x\n  k: 1 # in\n  l:\n  - 1\nc: [*x, 2]\n"),
+    ("a: &x\n  k: 1\nc: [*x, {d: *x}]\n", "del(.a)", "c: [&x {k: 1}, {d: *x}]\n"),
+    ("a: &x {k: 1, c: 5}\nb:\n  # head\n  <<: *x # line\n  c:   2\n", "del(.a)", "b:\n  # head\n  k: 1 # line\n  c:   2\n"),
+    ("a: &x {k: 1}\nz: &z\n  <<: *x\n  l: 2\nb:\n  <<: [*z, *x]\n  c: 2\n", "del(.z)", "a: &x {k: 1}\nb:\n  k: 1\n  l: 2\n  c: 2\n"),
+    ("b: &x\n  k: &y 1\na: *x\nc: *y\n", "sort_keys(.)", "a: &x\n  k: &y 1\nb: *x\nc: *y\n"),
+    ("b: &x\n  k: &y 1\na:\n  <<: *x\nc: *y\n", "sort_keys(.)", "a:\n  k: 1\nb: &x\n  k: &y 1\nc: *y\n"),
+    ("b: &x\n  k: 1\na: *x\n", "sort_keys(.) | .b.k = 5", "a: &x\n  k: 5\nb: *x\n"),
+    ("a: &x 1\nb: *x\nc: &x 2\nd: *x\n", "del(.c)", "a: &x 1\nb: *x\nd: &x 2\n"),
+    ("a: &x 1\nb: *x\n", '.a anchor = "y"', "a: &y 1\nb: *y\n"),
+    ("a: &x 1\nb: *x\n", '.a anchor = ""', "a: 1\nb: &x 1\n"),
+    ("a: &x 1\nb: &y 2\nc: *x\n", '.c alias = "y"', "a: &x 1\nb: &y 2\nc: *y\n"),
+    ("l:\n- &x a\n- *x\n- *x\n", "del(.l[0])", "l:\n- &x a\n- *x\n"),
+    ("a: &x 1\n---\nb: *x\n", ".c = 1", "a: &x 1\nc: 1\n---\nb: *x\nc: 1\n"),
+    ("a: &x 1\n---\nb: *x\n---\nc: *x\n", "del(.a)", "{}\n---\nb: &x 1\n---\nc: *x\n"),
 ]
 
 
