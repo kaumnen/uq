@@ -124,10 +124,12 @@ priv fn read_below(root: str, path: str) -> Found needs { std.sys.Fs, std.os.Lib
         let id: std.sys.CStat = fd.fstat()?
         if std.sys.stat_mode(id) & 0o170000 != 0o100000 { fail uq.Bad { msg: "$path is not a file" } }
         let data: std.bytes.Bytes = std.bytes.Bytes.with_capacity(std.sys.stat_size(id).to_u64() + 1)
-        while data.read_from_fd(fd, 1)? > 0 {}
+        // the reads of `std.os` can't be used in a layer on Windows either, see `open_at`
+        while std.sys.Fs.read_at(fd, data.len(), 1 << 20, mut data)? > 0 {}
         Found { place, data: data.into_vec(), id }
     } catch {
         std.os.Errno { code } => fail uq.Bad { msg: "open $path: ${std.os.Errno { code }.message()}" }
+        std.sys.IoError { kind, .. } => fail uq.Bad { msg: "open $path: ${kind.message()}" }
         _ => ?
     }
 }
