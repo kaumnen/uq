@@ -15,6 +15,8 @@ EDITS = ["del(P)", "del(P)", "del(P, P)", "sort_keys(.)", "sort_keys(..)", 'P an
          "del(.. | select(anchor == \"x0\"))", "(.. | select(tag == \"!!int\")) = 7", "del(P[0])", ".zz = [P, P]", "P = [P]", "P = [1] + P", "P |= {\"n\": .}", "P |= [.]", "pick([\"b\", \"a\"])", "omit([\"a\"])"]
 # the edit put something else in the place of a merged map, or a map inside of itself
 NO_MAP = [b"can only use merge anchors", b"is no map any more", b"tagged as null", b"nodes this deep", b"merges itself"]
+# puts a part of the file somewhere else
+TAKES = re.compile(r"= .*\.")
 NO_ANCHOR = [b"unknown anchor", b"contains itself", b"inside of its own anchor", *NO_MAP]
 
 
@@ -114,7 +116,7 @@ def check(uq, job):
         want = docs(run(uq, [SPEC, "-o", "json", "-I0", f"({expr}) | explode(.) | explode(.)", "-"], text, timeout=5))
     except subprocess.TimeoutExpired:
         # `.a = .b` with aliases of `a` in `b`: it is inside of itself, that has no end
-        if " = ." not in expr:
+        if not TAKES.search(expr):
             raise
         want = None
     with tempfile.TemporaryDirectory() as cwd:
@@ -133,7 +135,7 @@ def check(uq, job):
         if " = " in expr and any(x in err for x in NO_MAP):
             return "no map to merge", ""
         # `.a = .b` where `b` is an alias of `a`, or inside of it: nothing has the value any more. Or `b` has one, `a` would be in itself
-        if re.search(r"\|= |= .*\.", expr) and (b"without an anchor" in err or b"inside of its own anchor" in err):
+        if TAKES.search(expr) and (b"without an anchor" in err or b"inside of its own anchor" in err):
             return "refused", ""
         return ("both fail", "") if printed[0] else ("wrong", f"refused: {err!r}")
     got = run(uq, [SPEC, "-o", "json", "-I0", ".", "-"] if want is None else [SPEC, "-o", "json", "-I0", "explode(.)", "-"], new)
