@@ -4,7 +4,7 @@
 Random YAML with anchors, aliases and `<<`, and edits that remove anchors, give them other names or move them below their aliases.
 The file has to be readable afterwards, with the data that the expression made. When what uq prints can be read, -i has to write
 the same data, and it leaves files alone where nothing changes. Only an alias without its anchor makes a print unreadable."""
-import json, os, random, subprocess, sys, tempfile, time
+import json, os, random, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 from keep import run
@@ -12,9 +12,9 @@ from keep import run
 SPEC = "--yaml-fix-merge-anchor-to-spec"
 EDITS = ["del(P)", "del(P)", "del(P, P)", "sort_keys(.)", "sort_keys(..)", 'P anchor = "new"', 'P anchor = ""', "P |= sort_keys(.)", "P", "{\"q\": P}",
          "to_entries | reverse | from_entries", "P = P", ".aa = P | .aa.a = 7", ".zz = P | .zz.a = 7 | sort_keys(.)", "del(P) | .zz = P", ".aa = P | sort_keys(.)", "P = 5", ".zz = 1", "with_entries(select(.key != \"b\"))",
-         "del(.. | select(anchor == \"x0\"))", "(.. | select(tag == \"!!int\")) = 7", "del(P[0])", ".zz = [P, P]", "pick([\"b\", \"a\"])", "omit([\"a\"])"]
+         "del(.. | select(anchor == \"x0\"))", "(.. | select(tag == \"!!int\")) = 7", "del(P[0])", ".zz = [P, P]", "P = [P]", "P = [1] + P", "P |= {\"n\": .}", "P |= [.]", "pick([\"b\", \"a\"])", "omit([\"a\"])"]
 # the edit put something else in the place of a merged map, or a map inside of itself
-NO_MAP = [b"can only use merge anchors", b"tagged as null", b"nodes this deep", b"merges itself"]
+NO_MAP = [b"can only use merge anchors", b"is no map any more", b"tagged as null", b"nodes this deep", b"merges itself"]
 NO_ANCHOR = [b"unknown anchor", b"contains itself", b"inside of its own anchor", *NO_MAP]
 
 
@@ -133,12 +133,10 @@ def check(uq, job):
         if " = " in expr and any(x in err for x in NO_MAP):
             return "no map to merge", ""
         # `.a = .b` where `b` is an alias of `a`, or inside of it: nothing has the value any more. Or `b` has one, `a` would be in itself
-        if " = ." in expr and (b"without an anchor" in err or b"inside of its own anchor" in err):
+        if re.search(r"\|= |= .*\.", expr) and (b"without an anchor" in err or b"inside of its own anchor" in err):
             return "refused", ""
         return ("both fail", "") if printed[0] else ("wrong", f"refused: {err!r}")
     got = run(uq, [SPEC, "-o", "json", "-I0", ".", "-"] if want is None else [SPEC, "-o", "json", "-I0", "explode(.)", "-"], new)
-    if got[0] and " = " in expr and any(x in got[2] for x in NO_MAP):
-        return "no map to merge", ""
     if got[0]:
         return "wrong", f"can't be read: {got[2]!r}\n{new.decode()}"
     if want is None:

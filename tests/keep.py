@@ -175,6 +175,9 @@ FILES = [
     ("a:   1\nl:\n  - - x\n# the end", '.l = [["y"]]', "a:   1\nl:\n  - - y\n# the end"),
     ("a:   1\nl:\n  - - x\n  - - y\n# the end\n", "del(.l[1])", "a:   1\nl:\n  - - x\n# the end\n"),
     ("a:   1\nl:\n  - - x\n# the end\n", ".l += 2", "a:   1\nl:\n  - - x\n  - 2\n# the end\n"),
+    # what merges a map keeps it when that is inside of a list now
+    ("a: &a\n  x: 1 # one\nb:\n  <<: *a\n  y: 2\nc: *a\n", ".a = [.a]", "a: &a\n  - x: 1 # one\nb:\n  x: 1\n  y: 2\nc: *a\n"),
+    ("a: &a 5\nb:\n  <<: *a\n", ".c = 1", "a: &a 5\nb:\n  <<: *a\nc: 1\n"),
     ("l:\n# one\n- &a\n  k: 1\n- 2\n", '.l[0] = {"k": 3}', "l:\n# one\n- &a\n  k: 3\n- 2\n"),
     ("m:\n  - - x\n  - - n: 1\n# xyz\n# the end", '.m = [["x"], [{"n": 1}]]', "m:\n  - - x\n  - - n: 1\n# xyz\n# the end"),
     ("x:\n  a:\n    k:   1\n  # b: 2\ny:   1\n", '.x.a = {"z": 1}', "x:\n  a:\n    z: 1\n  # b: 2\ny:   1\n"),

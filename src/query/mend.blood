@@ -23,6 +23,9 @@ pub struct Mend {
     priv made: u32 = 0
     /// it had an alias inside of its own anchor
     priv looped: bool = false
+    /// it merged something that is no map
+    priv odd: bool = false
+    priv root: u32 = 0
 }
 
 /// Gives every alias in a document an anchor above it that has its value.
@@ -31,6 +34,7 @@ pub fn Eval.mend(mut e: Eval, mut m: Mend, root: u32) fails { Bad, Unsupported }
     m.by_name = Map.new()
     m.by_pos = Map.new()
     m.moved = Map.new()
+    m.root = root
     let aliases: bool = e.find_anchors(root, mut m)
     if !aliases && m.here.len() == 0 { return }
     e.mend_node(root, mut m)?
@@ -49,6 +53,26 @@ pub fn Eval.starts(e: Eval, id: u32, anchors: bool, mut m: Mend) {
     m.starts.push(e.t.nodes[id].pos)
     m.made = e.t.nodes.len().to_u32()
     m.looped = anchors && e.is_looped(id)
+    m.odd = anchors && e.merges_odd(id)
+}
+
+/// Is there something else than a map behind a `<<`?
+priv fn Eval.merges_odd(e: Eval, id: u32) -> bool {
+    let map: bool = e.kind(id) is .Map
+    let k: u32 = e.first(id)
+    while k != 0 {
+        if map && e.tag(k) == yaml.TAG_MERGE { for item in e.merged_by(e.next(k)) { if !(e.kind(e.behind(item)) is .Map) { return true } } }
+        if !(e.kind(k) is .Scalar) && e.merges_odd(k) { return true }
+        k = e.next(k)
+    }
+    false
+}
+
+/// What an alias stands for, 0 when there is nothing.
+priv fn Eval.behind(e: Eval, id: u32) -> u32 {
+    let to: u32 = id
+    for _ in 0..100 { if to != 0 && e.kind(to) is .Alias { to = e.t.nodes[to].child } }
+    to
 }
 
 /// Is there an alias inside of its own anchor?
@@ -117,7 +141,7 @@ priv fn Eval.mend_node(mut e: Eval, id: u32, mut m: Mend) fails { Bad, Unsupport
         if map && e.tag(k) == yaml.TAG_MERGE {
             let v: u32 = e.next(k)
             let open: bool = false
-            for item in e.merged_by(v) { if e.kind(item) is .Alias && !e.finds_anchor(item, mut m)? { open = true } }
+            for item in e.merged_by(v) { if e.kind(item) is .Alias && (e.lost_map(item, m) || !e.finds_anchor(item, mut m)?) { open = true } }
             if open { k = e.write_out(id, k, m)?; continue }
         }
         e.mend_node(k, mut m)?
@@ -135,6 +159,23 @@ priv fn Eval.is_again(e: Eval, id: u32, at: u32, m: Mend) -> bool fails { Unsupp
 
 /// What stands behind a `<<`.
 priv fn Eval.merged_by(e: Eval, v: u32) -> Vec<u32> { if e.kind(v) is .Seq { e.children(v) } else { [v] } }
+
+/// Is there no map any more where the alias behind a `<<` leads to?
+priv fn Eval.lost_map(e: Eval, id: u32, m: Mend) -> bool {
+    let to: u32 = e.behind(e.source_of(id, m))
+    !m.odd && to != 0 && !(e.kind(to) is .Map) && !(e.kind(to) is .Alias)
+}
+
+/// The map that was there can be somewhere else now: `.a = [.a]`. 0 when it is gone.
+priv fn Eval.find_map(e: Eval, id: u32, pos: u32) -> u32 {
+    if e.kind(id) is .Map && e.t.nodes[id].pos == pos { return id }
+    let k: u32 = e.first(id)
+    while k != 0 {
+        if !(e.kind(k) is .Scalar) && !(e.kind(k) is .Alias) { let at: u32 = e.find_map(k, pos); if at != 0 { return at } }
+        k = e.next(k)
+    }
+    0
+}
 
 /// Does the alias lead to its value when the file is read again? It gets the new name of the anchor when that has one.
 priv fn Eval.finds_anchor(mut e: Eval, id: u32, mut m: Mend) -> bool fails { Bad, Unsupported } {
@@ -364,6 +405,14 @@ priv fn Eval.write_out(mut e: Eval, map: u32, key: u32, m: Mend) -> u32 fails { 
 priv fn Eval.merge_into(e: Eval, mut new: Vec<u32>, own: Vec<u32>, item: u32, m: Mend, level: u32) fails { Bad, Unsupported } {
     if level > 100 { fail Unsupported { what: "merging a map that merges itself" } }
     let from: u32 = if e.kind(item) is .Alias { e.value_of(item, m)? } else { item }
+    if e.kind(item) is .Alias && e.lost_map(item, m) {
+        let pos: u32 = e.t.nodes[from].pos
+        from = if pos < yaml.FAR_POS { e.find_map(m.root, pos) } else { 0 }
+        if from == 0 {
+            let name: str = std.text.from_utf8_lossy(e.value(item))
+            fail Bad { msg: "nothing was changed, the file would merge *$name, but &$name is no map any more" }
+        }
+    }
     if !(e.kind(from) is .Map) {
         fail Bad { msg: "can only use merge anchors with maps (!!map) or sequences (!!seq) of maps, but got sequence containing ${e.tag_name(from)}" }
     }
