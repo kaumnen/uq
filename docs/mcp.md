@@ -21,10 +21,11 @@ Any client that can start a server with a command works. Most have a file for th
 
 On Windows write the path with `/`, like `C:/path/to/project`.
 
-Others have a command, for example Claude Code. Run it in your project:
+Others have a command, for example Claude Code and opencode. Run it in your project:
 
 ```
 claude mcp add uq -- uq mcp
+opencode mcp add uq -- uq mcp
 ```
 
 | flag | |
