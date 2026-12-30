@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/kaumnen/uq.svg)](https://bloodpkg.org/pkg/kaumnen/uq/)
+
 <h1 align="center">uq</h1>
 
 <p align="center"><b>Changes one line, leaves the rest alone.</b></p>
