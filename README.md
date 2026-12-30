@@ -111,7 +111,7 @@ Exact edits change only the lines they have to. In the other formats `-i` writes
 
 | | memory | size | keeps<br>comments | edits<br>in&nbsp;place | formats besides YAML and JSON |
 |---|---:|---:|:-:|:-:|---|
-| **uq** | **52&nbsp;MB** | **2.9&nbsp;MB** | ✓ | ✓ | TOML, XML, CSV, TSV, INI, Lua, properties, HCL, NestedText |
+| **uq** | **52&nbsp;MB** | **3.1&nbsp;MB** | ✓ | ✓ | TOML, XML, CSV, TSV, INI, Lua, properties, HCL, NestedText |
 | [jaq](https://github.com/01mf02/jaq)&nbsp;3.2.0 | 148&nbsp;MB | 3.9&nbsp;MB | | ✓ | TOML, XML, CSV, TSV, CBOR |
 | [gojq](https://github.com/itchyny/gojq)&nbsp;0.12.21 | 897&nbsp;MB | 5.8&nbsp;MB | | | none |
 | [dasel](https://github.com/TomWright/dasel)&nbsp;3.12.1 | 1.1&nbsp;GB | 12&nbsp;MB | | | TOML, XML, CSV, INI, HCL |
