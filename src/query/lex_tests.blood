@@ -30,6 +30,26 @@ test "words end where their letters end" {
     assert lex_refuses("env()")
 }
 
+priv fn lex_message(src: str) -> str {
+    try { let _: Vec<Op> = lex_ops(src)?; "" } catch {
+        Bad { msg } => msg
+        Unsupported { what } => what
+    }
+}
+
+test "tips for words of jq" {
+    for t in LEX_TIPS {
+        assert lex_message(t.0).ends_with(", there is no `${t.0}`, use ${t.1}")
+        // what is between backticks has to work
+        let parts: Vec<str> = t.1.split("`")
+        assert parts.len() > 2
+        for i in 0..parts.len() { if i % 2 == 1 { let e: Eval = Eval.new(); assert e.parse(parts[i])? > 0 } }
+    }
+    let key: str = ", keys in new maps need quotes and a value: "
+    assert lex_message(".a | {b1, c}").ends_with("$key`{\"b1\": .b1}`") && lex_message("{\"a}\": [1], c: .d}").ends_with("$key`{\"c\": .c}`")
+    assert lex_message("[b, c]") == "invalid expression at 'b, c]'" && lex_message("{\"a\": b}") == "invalid expression at 'b}'"
+}
+
 test "a path stops at some characters only" {
     assert lex_text(".a-b*c\"\t")? == "a-b*c\"\t"
     assert lex_text(".\"a.b\"?")? == "a.b"
