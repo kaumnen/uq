@@ -22,20 +22,70 @@ priv fn tool_run(data: [u8], expr: str, o: Opts, print: bool = true, edits: bool
     let name: str = if o.files.len() > 0 { o.files[0].clone() } else { "text" }
     w.e.files.push(name.clone())
     let how: Opts = o.clone()
-    how.together = !print
+    how.together = o.together || !print
     try {
         file(mut w, data.to_vec(), 0, how)?
         if w.docs == 0 {
             // nothing in it counts as null
             let id: u32 = no_document(mut w)
             if print { results(mut w, [id], how)? } else { w.roots.push(id) }
+        } else if print && how.together {
+            let roots: Vec<u32> = std.mem.take(mut w.roots)
+            results(mut w, roots, how)?
         }
     } catch {
-        Bad { msg } => fail Bad { msg: "$name: $msg" }
+        Bad { msg } => fail Bad { msg: "$name: $msg${if msg.starts_with("cannot index array") && many_note(data, expr, o) is .Some(more) { ". $more" } else { "" }}" }
         std.sys.IoError { kind, .. } => fail Bad { msg: "$name: ${kind.message()}" }
         _ => ?
     }
     w
+}
+
+priv const EACH: str = "an expression runs on each of them, without `.[]`"
+
+/// For an expression that takes the documents for a list.
+pub fn many_note(data: [u8], expr: str, o: Opts) -> Option<str> needs { World, Posix, std.sys.Stdio } {
+    let s: [u8] = expr
+    let at: u64 = 0
+    while at < s.len && (s[at] == ' ' || s[at] == '(' || s[at] == '[') { at += 1 }
+    let rest: [u8] = s[at..s.len]
+    if !(std.bytes.starts_with(rest, ".[") || std.bytes.starts_with(rest, "map(")) { return .None }
+    let how: Opts = Opts { together: false, ..o.clone() }
+    let w: Work = tool_run(data, ".", how, false) catch {
+        Bad { .. } => return .None
+        Unsupported { .. } => return .None
+    }
+    for id in w.roots { if w.e.kind(id) is .Seq { return .None } }
+    if w.docs < 2 { return .None }
+    .Some("There are ${w.docs} documents, ${if o.together { "with `all_documents` this is about all of them without `.[]`, like `[.a]`" } else { EACH }}")
+}
+
+/// The types of jq, in the order of the ones here.
+priv const JQ_TYPES: [(str, str); 6] = [
+    ("object", "!!map"), ("array", "!!seq"), ("string", "!!str"), ("number", "!!int` or `!!float"), ("boolean", "!!bool"), ("null", "!!null")
+]
+
+/// `type == "object"` and `kind == "string"` are never true, nobody would notice.
+pub fn type_note(expr: str) -> str {
+    let e: Eval = Eval.new()
+    let _: u32 = e.parse(expr) catch {
+        Bad { .. } => return ""
+        Unsupported { .. } => return ""
+    }
+    for x in e.exps {
+        if x.op != Op.Equals && x.op != Op.NotEquals { continue }
+        let (a, b): (Exp, Exp) = (e.exps[x.lhs], e.exps[x.rhs])
+        let is_kind: bool = a.op == Op.Kind || b.op == Op.Kind
+        let v: Exp = if a.op == Op.Tag || a.op == Op.Kind { b } else if b.op == Op.Tag || b.op == Op.Kind { a } else { continue }
+        if v.op != Op.Interpolate { continue }
+        let name: str = std.text.from_utf8_lossy(e.text(v.text))
+        for t in JQ_TYPES {
+            if t.0 != name { continue }
+            if !is_kind { return "`type` is never `$name` here, it is `${t.1}`" }
+            return "`kind` is only `map`, `seq`, `scalar` or `alias`, never `$name`. `type` can be `${t.1}`"
+        }
+    }
+    ""
 }
 
 /// What `expr` makes of `data`, and a warning.
@@ -86,9 +136,10 @@ pub fn outline(data: [u8], expr: str, depth: u64, limit: u64, o: Opts) -> std.by
     loop {
         out.clear()
         if levels < depth { out.push_str("depth $levels, $depth would be too long\n") }
-        if tops.len() != 1 { out.push_str("${tops.len()} ${if o.files.len() > 0 && expr == "." { "documents" } else { "results" }}\n") }
+        let what: str = if expr == "." { "document" } else { "result" }
+        if tops.len() != 1 { out.push_str("${tops.len()} ${what}s${if tops.len() > 1 && expr == "." { ", $EACH" } else { "" }}\n") }
         for i in 0..std.num.min(tops.len(), OUTLINE_WIDTH.to_u64()) {
-            if tops.len() > 1 { out.push_str("[$i]: ") }
+            if tops.len() > 1 { out.push_str("$what $i: ") }
             w.e.sketch(tops[i], 1, levels, limit, mut out)
         }
         if tops.len() > OUTLINE_WIDTH.to_u64() { out.push_str("${tops.len() - OUTLINE_WIDTH.to_u64()} more\n") }

@@ -14,9 +14,18 @@ test "what outline shows" {
             == "map, 6 keys\n  a: int\n  \"b c\": list, 2 items\n  d: map, 1 key\n  h: string\n  i: alias of z\n  j: list, 0 items\n"
         assert sketched(text, ".[\"b c\"]", 5)? == "list, 2 items\n  [0]: map, 2 keys\n    x: float\n    y: null\n"
         assert sketched(text, ".d.e", 1)? == "map, 1 key\n  f: !t\n"
-        assert sketched("a: 1\n---\n- 2\n", ".", 1)? == "2 results\n[0]: map, 1 key\n  a: int\n[1]: list, 1 item\n  [0]: int\n"
+        assert sketched("a: 1\n---\n- 2\n", ".", 1)? == "2 documents, $EACH\ndocument 0: map, 1 key\n  a: int\ndocument 1: list, 1 item\n  [0]: int\n"
+        assert sketched("[1, a]", ".[]", 1)? == "2 results\nresult 0: int\nresult 1: string\n"
         assert sketched("", ".", 1)? == "null\n"
     }
+}
+
+test "types of jq" {
+    assert type_note(".. | select(type == \"object\" and has(\"a\"))") == "`type` is never `object` here, it is `!!map`"
+    assert type_note("[.[] | select(\"number\" != tag)]") == "`type` is never `number` here, it is `!!int` or `!!float`"
+    assert type_note(".. | select(kind == \"string\")") == "`kind` is only `map`, `seq`, `scalar` or `alias`, never `string`. `type` can be `!!str`"
+    assert type_note("type == \"!!map\"") == "" && type_note("kind == \"scalar\"") == "" && type_note(".kind == \"string\"") == ""
+    assert type_note(".type == \"object\"") == "" && type_note("type ==") == ""
 }
 
 test "outline gets shorter to fit" {

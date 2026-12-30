@@ -4,7 +4,7 @@ namespace uq.mcp
 /// `IN` and `OUT` stand for formats. A model gets to read all of this in every session, so it is short.
 priv const TOOLS: str = r#"[
 {"name":"query","description":"Read values from a YAML, JSON, XML, TOML, HCL (Terraform), INI, NestedText, CSV, TSV, Lua or properties file with an expression like in jq, for example `.users[] | select(.age > 30) | .name`. If you don't know the file, use outline first.",
-"inputSchema":{"type":"object","properties":{"file":FILE,"text":TEXT,"expression":{"type":"string"},"input_format":IN,"output_format":{"type":"string","enum":[OUT],"description":"by default json for JSON and yaml for all others"}},"required":["expression"],"additionalProperties":false},
+"inputSchema":{"type":"object","properties":{"file":FILE,"text":TEXT,"expression":{"type":"string"},"input_format":IN,"output_format":{"type":"string","enum":[OUT],"description":"by default json for JSON and yaml for all others"},"all_documents":{"type":"boolean","description":"run once for all documents of a file, for example `[.kind] | unique`, and not on each"}},"required":["expression"],"additionalProperties":false},
 "annotations":{"readOnlyHint":true,"openWorldHint":false}},
 {"name":"edit","description":"Change a file with an expression, for example `.image.tag = \"1.2\"` or `del(.debug)`, and get the diff. The rest of a YAML, JSON, TOML, HCL, INI or NestedText file stays as it is, also its comments. With select, put the path in parentheses: `(.users[] | select(.name == \"ana\") | .age) = 32`.",
 "inputSchema":{"type":"object","properties":{"file":FILE,"expression":{"type":"string"},"input_format":IN},"required":["file","expression"],"additionalProperties":false},
@@ -59,9 +59,11 @@ priv fn check(tool: std.json.Value, args: std.json.Value) fails { uq.Bad } {
         let .Some(p) = known.get_view(name) else {
             fail uq.Bad { msg: "there is no argument `$name`, only ${std.text.join(names(known), ", ")}" }
         }
-        let number: bool = text_of(p, "type") == .Some("integer")
-        if number && v.as_u64() is .None { fail uq.Bad { msg: "`$name` has to be a whole number, 0 or more" } }
-        if !number && !v.is_str() { fail uq.Bad { msg: "`$name` has to be a string" } }
+        match text_of(p, "type") ?? "" {
+            "integer" => { if v.as_u64() is .None { fail uq.Bad { msg: "`$name` has to be a whole number, 0 or more" } } }
+            "boolean" => { if v.as_bool() is .None { fail uq.Bad { msg: "`$name` has to be true or false" } } }
+            _ => { if !v.is_str() { fail uq.Bad { msg: "`$name` has to be a string" } } }
+        }
         let .Some(choices) = p.get_view("enum") else { continue }
         let all: Vec<str> = []
         for i in 0..choices.len() { all.push((choices.at(i) ?? std.json.Value.Null).as_str() ?? "") }
@@ -95,6 +97,7 @@ priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
     let o: uq.Opts = uq.tool_options(file, text_of(args, "input_format") ?? "", output)?
     // a part of a TOML or CSV file often can't be written as one
     if tool == "query" && output == "" && o.input != uq.Format.Json && o.input != uq.Format.Jsonc { o.output = .Yaml; o.unwrap = true }
+    o.together = (args.get("all_documents") ?? std.json.Value.Null).as_bool() ?? false
     let expr: str = text_of(args, "expression") ?? ""
     if expr.trim() == "" { expr = "." }
     let found: Found = if text is .Some(t) { Found { place: "", data: std.bytes.of_str(t), id: std.sys.zero_stat() } } else { read_below(s.root, file)? }
@@ -110,6 +113,8 @@ priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
             _ => { let (text, warning) = uq.tool_text(old, expr, o)?; r.text = text; r.note = warning }
         }
     }
+    if r.note == "" { r.note = uq.type_note(expr) }
+    if tool == "query" && r.note == "" && is_nothing(r.text.view_of()) { r.note = uq.many_note(old, expr, o) ?? "" }
     if tool == "edit" {
         let new: std.bytes.Bytes = std.mem.replace(mut r.text, std.bytes.Bytes.new())
         if new.view_of().eq(old) { r.text.push_str("nothing changed"); return r }
@@ -126,11 +131,23 @@ priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
         let cut_note: str = match tool {
             "edit" => "The file was changed, only this diff is $what."
             "convert" => "This is $what, not the whole document. Use query with output_format to convert a part of it."
-            _ => "This is $what. Ask for less, for example with `keys`, `length`, `.[0:20]` or `pick([\"a\", \"b\"])`. outline shows what there is."
+            _ => "This is $what. Ask for less, for example with `length`, `.[0:20]` or `pick([\"a\", \"b\"])`. outline shows the keys."
         }
         r.note = if r.note == "" { cut_note } else { "${r.note}\n$cut_note" }
     }
     r
+}
+
+/// No results, or only null.
+priv fn is_nothing(b: [u8]) -> bool {
+    let at: u64 = 0
+    while at < b.len {
+        let end: u64 = std.bytes.find_byte(b, at, b.len, '\n')
+        let line: [u8] = b[at..end]
+        if !line.eq("null") && !line.eq("---") { return false }
+        at = end + 1
+    }
+    true
 }
 
 /// Leaves not more than `limit` bytes, whole lines if possible.

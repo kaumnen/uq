@@ -221,6 +221,15 @@ def tools(s, root):
                                            "  users: list, 2 items\n    [0]: map, 2 keys\n"),
         ("outline", dict(file="app.yaml", expression=".image", depth=0), "map, 2 keys\n"),
         ("outline", dict(text="- 1\n- 2\n"), "list, 2 items\n  [0]: int\n"),
+        ("outline", dict(text="a: 1\n---\n- 2\n"), "2 documents, an expression runs on each of them, without `.[]`\n"
+                                                 "document 0: map, 1 key\n  a: int\ndocument 1: list, 1 item\n  [0]: int\n"),
+        ("query", dict(text="a: 1\n---\na: 2\n", expression=".a"), "1\n---\n2\n"),
+        ("query", dict(text="a: 1\n---\na: 2\n", expression=".[0]"), "null\n---\nnull\n\nThere are 2 documents, an expression runs on each of them, without `.[]`"),
+        ("query", dict(text="[1]\n---\n[2]\n", expression=".[0]"), "1\n---\n2\n"),
+        ("query", dict(text="a: 1\n---\na: 2\n", expression="[.a]", all_documents=True), "- 1\n- 2\n"),
+        ("query", dict(text="a: 1\n", expression="[.a]", all_documents=True), "- 1\n"),
+        ("query", dict(text="", expression="[.a]", all_documents=True), "- null\n"),
+        ("query", dict(text="a: {b: 1}", expression='.. | select(type == "object")'), "no results\n`type` is never `object` here, it is `!!map`"),
     ]:
         got = s.call(name, **arguments)
         check(f"{name} {arguments}", got == (False, wanted), got)
@@ -242,6 +251,11 @@ def tools(s, root):
         ("query", dict(text="a: 1", expression="[" * 50000 + "]" * 50000), "more than 2,000 levels"),
         ("convert", dict(file="app.yaml"), "`output_format` is missing"),
         ("convert", dict(file="app.yaml", output_format="png"), "`output_format` can only be"),
+        ("query", dict(text="a: [1]\n---\na: [2]\n", expression="[.[].a]"), "There are 2 documents, an expression runs on each of them, without `.[]`"),
+        ("query", dict(text="a: [1]\n---\na: [2]\n", expression="[.[].a]", all_documents=True), "this is about all of them without `.[]`"),
+        ("query", dict(file="app.yaml", expression="{name}"), 'need quotes and a value: `{"name": .name}`'),
+        ("query", dict(file="app.yaml", expression=".users | add"), "there is no `add`"),
+        ("query", dict(file="app.yaml", expression=".", all_documents="true"), "`all_documents` has to be true or false"),
         ("outline", dict(file="app.yaml", depth=-1), "`depth`"),
         ("outline", dict(file="app.yaml", depth="2"), "`depth`"),
         ("edit", dict(file="none.yaml", expression=".a = 1"), "none.yaml"),

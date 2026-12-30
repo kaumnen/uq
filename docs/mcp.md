@@ -36,12 +36,12 @@ claude mcp add uq -- uq mcp
 
 | tool | arguments | |
 |---|---|---|
-| `query` | `file` or `text`, `expression`, `output_format` | reads values |
+| `query` | `file` or `text`, `expression`, `output_format`, `all_documents` | reads values |
 | `edit` | `file`, `expression` | changes a file and gives back the diff |
 | `convert` | `file` or `text`, `output_format` | the whole file in another format |
 | `outline` | `file` or `text`, `expression`, `depth` | keys, types and sizes without the values |
 
-All of them also have `input_format` for files with a name that doesn't tell the format. The [expressions](expressions.md) are the same as on the command line. `query` gives back JSON for JSON files and YAML for all others.
+All of them also have `input_format` for files with a name that doesn't tell the format. The [expressions](expressions.md) are the same as on the command line. `query` gives back JSON for JSON files and YAML for all others. With `all_documents` it runs once for all documents of a file, like `uq eval-all`.
 
 ## Limits
 
