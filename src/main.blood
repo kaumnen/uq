@@ -156,7 +156,7 @@ priv fn results(mut w: Work, roots: Vec<u32>, o: Opts) needs { World, Posix } fa
             w.e.set_origin(id, yaml.Origin { doc: doc.doc, file: doc.file, ..w.e.origin(id) })
         }
     }
-    if w.mends { for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; w.e.mend(mut w.mend, id)? } }
+    if w.mends { for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; w.e.fix_tags(id); w.e.mend(mut w.mend, id)?; w.e.open_flows(id, false) } }
     compare(mut w, r)
     if o.output != Format.Yaml {
         // the others have no aliases
@@ -178,7 +178,7 @@ priv fn print_all(mut w: Work, r: Ctx, o: Opts) needs { World, Posix } fails { B
         w.edited = by_spans(mut w, w.e.pool[r.at], o)?
         if w.edited is .Some(_) { return }
     }
-    if w.mends { for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; w.e.lift_notes(id) } }
+    if w.mends { for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; w.e.open_flows(id, true); w.e.lift_notes(id) } }
     // the same as `Tree.expect`
     if w.p.out.len() == 0 { w.p.out.reserve(std.num.min(w.e.src.len() * 2, 1 << 30)) }
     for i in 0..r.len {

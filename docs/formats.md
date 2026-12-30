@@ -54,7 +54,7 @@ db:
 
 ### Editing a file
 
-`-i` changes only the lines it has to. Spaces, empty lines, comments and the way lists are indented stay as they are everywhere else, and new lines take the indentation of the file. Windows line breaks stay too.
+`-i` changes only the lines it has to. Spaces, empty lines, comments and the way lists are indented stay as they are everywhere else, and new lines take the indentation of the file. Windows line breaks stay too. When you put a block with comments inside of `{}` or `[]`, these become a block too, so the comments have a place.
 
 ```yaml values.yaml
 replicas:   1

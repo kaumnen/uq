@@ -220,21 +220,89 @@ priv fn Eval.take_value(mut e: Eval, id: u32, mut m: Mend) fails { Bad, Unsuppor
     if here { m.moved.insert(home, id) }
 }
 
+/// With `.a.b = .a` a map can have the tag of what was there before, the file would not have a map then.
+pub fn Eval.fix_tags(mut e: Eval, id: u32) {
+    if e.kind(id) is .Scalar || e.kind(id) is .Alias { return }
+    let n: yaml.Node = e.t.nodes[id]
+    if n.tag >= yaml.TAG_NULL && n.tag <= yaml.TAG_TIMESTAMP && n.style & yaml.TAGGED == 0 { e.t.nodes[id].tag = yaml.TAG_AUTO }
+    let k: u32 = e.first(id)
+    while k != 0 { e.fix_tags(k); k = e.next(k) }
+}
+
+priv const NOTED: u32 = 1
+priv const OPEN: u32 = 2
+
+/// A block with comments can't be inside of `{}` or `[]`, these become blocks too then. With `all` those with any comment do,
+/// The document stays as it is when all of it is inside of them.
+pub fn Eval.open_flows(mut e: Eval, id: u32, all: bool) {
+    if e.t.nodes[id].style & yaml.FLOW == 0 { let _ = e.open_flow(id, false, all) }
+}
+
+/// `NOTED` when there are comments, `OPEN` when what is around has to be a block.
+priv fn Eval.open_flow(mut e: Eval, id: u32, inside: bool, all: bool) -> u32 {
+    let got: u32 = 0
+    if inside && e.t.nodes[id].extra != 0 {
+        let x: yaml.Extra = e.t.extra(id)
+        if x.head.len > 0 || x.line.len > 0 || x.foot.len > 0 { got = if all { NOTED | OPEN } else { NOTED } }
+    }
+    if !(e.kind(id) is .Map || e.kind(id) is .Seq) { return got }
+    let flow: bool = e.t.nodes[id].style & yaml.FLOW != 0
+    let map: bool = e.kind(id) is .Map
+    let k: u32 = e.first(id)
+    while k != 0 {
+        let below: u32 = e.open_flow(k, inside || flow, all)
+        if map {
+            let v: u32 = e.next(k)
+            // the comment is between the key and its block
+            if below != 0 && e.first(v) != 0 && !(e.kind(v) is .Alias) && e.t.nodes[v].style & yaml.FLOW == 0 && e.t.extra(k).line.len > 0 { below |= OPEN }
+            below |= e.open_flow(v, inside || flow, all)
+            k = v
+        }
+        got |= below
+        k = e.next(k)
+    }
+    if inside && !flow && got & NOTED != 0 { got |= OPEN }
+    if flow && got & OPEN != 0 { e.t.nodes[id].style &= ~yaml.FLOW }
+    if inside { got } else { 0 }
+}
+
 /// To call before a document is printed as a whole: a comment behind a value goes above when a map or list is there now.
 /// The printer would put it behind the next key, and there an anchor would be on a line of its own.
-pub fn Eval.lift_notes(mut e: Eval, id: u32) {
+/// Inside of `{}` and `[]` it would even be in front of the comma.
+pub fn Eval.lift_notes(mut e: Eval, id: u32) { e.lift_notes_in(id, false) }
+
+priv fn Eval.lift_notes_in(mut e: Eval, id: u32, inside: bool) {
     let map: bool = e.kind(id) is .Map
+    let flow: bool = inside || e.t.nodes[id].style & yaml.FLOW != 0
     let k: u32 = e.first(id)
     if k == 0 || e.kind(id) is .Alias { return }
     while k != 0 {
         let v: u32 = if map { e.next(k) } else { k }
-        if e.first(v) != 0 && !(e.kind(v) is .Alias) && e.t.nodes[v].style & yaml.FLOW == 0 {
+        // the printer would keep it for the next key
+        if v != k && (e.first(v) == 0 || e.kind(v) is .Alias || (!flow && e.t.nodes[v].style & yaml.FLOW != 0)) { e.pass_note(k, v) }
+        if flow && (e.kind(v) is .Map || e.kind(v) is .Seq) {
+            e.lift_note(v, k)
+            if v != k { e.lift_note(k, k) }
+        } else if e.first(v) != 0 && !(e.kind(v) is .Alias) && e.t.nodes[v].style & yaml.FLOW == 0 {
             e.lift_note(v, k)
             if v != k && e.t.nodes[v].extra != 0 && e.t.extra(v).anchor.len > 0 { e.lift_note(k, k) }
-            e.lift_notes(v)
         }
+        if !(e.kind(v) is .Scalar) { e.lift_notes_in(v, flow) }
         k = e.next(v)
     }
+}
+
+/// The comment of a key goes behind its value, or above the key when there is one already.
+priv fn Eval.pass_note(mut e: Eval, key: u32, val: u32) {
+    if e.t.nodes[key].extra == 0 { return }
+    let x: yaml.Extra = e.t.extra(key)
+    if x.line.len == 0 { return }
+    let y: yaml.Extra = e.t.extra(val)
+    if y.line.len > 0 { return e.lift_note(key, key) }
+    y.line = x.line
+    e.t.set_extra(val, y)
+    x.line = yaml.Text {}
+    e.t.set_extra(key, x)
 }
 
 /// The comment behind `id` goes above `to`.

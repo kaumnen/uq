@@ -20,6 +20,7 @@ NO_MAP = [b"can only use merge anchors", b"tagged as null", b"nodes this deep", 
 class File:
     def __init__(self, rnd):
         self.rnd, self.maps, self.others, self.count = rnd, [], [], 0
+        self.notes = rnd.choice([.1, .1, .4])
 
     def anchor(self, kind):
         """The name counts from the next line on, so no alias is inside of its own anchor."""
@@ -40,8 +41,11 @@ class File:
         if depth > 1 or kind < .7:
             return str(self.rnd.randint(0, 9))
         if kind < .85:
-            return "[" + ", ".join(self.flow(depth + 1) for _ in range(self.rnd.randint(0, 3))) + "]"
-        return "{" + ", ".join(f"{k}: {self.flow(depth + 1)}" for k in self.keys(0)) + "}"
+            return "[" + self.comma().join(self.flow(depth + 1) for _ in range(self.rnd.randint(0, 3))) + "]"
+        return "{" + self.comma().join(f"{k}: {self.flow(depth + 1)}" for k in self.keys(0)) + "}"
+
+    def comma(self):
+        return ",  # note\n" + " " * 30 if self.rnd.random() < self.notes / 2 else ", "
 
     def keys(self, least):
         keys = self.rnd.sample("abcdef", self.rnd.randint(least, 4))
@@ -65,15 +69,15 @@ class File:
             return f"{name} {text}{self.note()}\n"
         if kind < .7:
             name, done = self.anchor("other")
-            out = f"{name}\n" + "".join(f"{indent}{step}-{self.value(indent + step, depth + 1)}" for _ in range(self.rnd.randint(1, 3)))
+            out = f"{name}{self.note()}\n" + "".join(f"{indent}{step}-{self.value(indent + step, depth + 1)}" for _ in range(self.rnd.randint(1, 3)))
         else:
             name, done = self.anchor("map")
-            out = f"{name}\n" + self.map(indent + step, depth + 1)
+            out = f"{name}{self.note()}\n" + self.map(indent + step, depth + 1)
         done()
         return out
 
     def note(self):
-        return "  # note" if self.rnd.random() < .1 else ""
+        return "  # note" if self.rnd.random() < self.notes else ""
 
     def map(self, indent, depth):
         out, at = [], self.rnd.randint(0, 2)
@@ -81,7 +85,8 @@ class File:
             if i == at and self.maps and self.rnd.random() < .7:
                 some = self.rnd.sample(self.maps, min(len(self.maps), self.rnd.randint(1, 2)))
                 out.append(f"{indent}<<: " + (f"*{some[0]}" if len(some) == 1 else "[" + ", ".join("*" + x for x in some) + "]") + "\n")
-            out.append(f"{indent}{key}:{self.value(indent, depth)}")
+            above = f"{indent}# above\n" if self.rnd.random() < self.notes / 2 else ""
+            out.append(f"{above}{indent}{key}:{self.value(indent, depth)}")
         return "".join(out)
 
     def text(self):
