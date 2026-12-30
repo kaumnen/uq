@@ -185,6 +185,13 @@ FILES = [
     ("a: 1\nb:\n ? c:\n    - 1\n    - 2", '.b = "x"', "a: 1\nb: x\n"),
     ("args:\n- a\n# - b\n\nx:   1\n", '.args = {"c": 1}', "args:\n  c: 1\n# - b\n\nx:   1\n"),
     # an alias that has no anchor above it now
+    ("c: &x 0\nd: &x {k: 1}\ne:   *x\n", ".a = .c", "c: &x 0\nd: &x {k: 1}\ne:   *x\na: 0\n"),
+    ("c: &x 0\ne:\n  a:   *x\nd: &x\n  k: 1\nb:   *x\n", ".aa = .e | sort_keys(.)", "aa:\n  a: &x 0\nb: &x\n  k: 1\nc: &x 0\nd: &x\n  k: 1\ne:\n  a:   &x 0\n"),
+    ("c: &x 0\ne:\n  a:   *x\nd: &x\n  k: 1\na: [*x]\n", ".aa = .e | sort_keys(.)", "a: [&x {k: 1}]\naa:\n  a: &x 0\nc: *x\nd: &x\n  k: 1\ne:\n  a:   0\n"),
+    ("a:\n  b: &x {k:   1}\nc:   *x\n", ".a.d = .a.b | .a.d.k = 2", "a:\n  b: &x {k:   1}\n  d: {k: 2}\nc:   *x\n"),
+    ("s:\n  a:\n    b: &x {k:   1}\nc:   *x\n", ".s.d = .s.a | .s.d.b.k = 2", "s:\n  a:\n    b: &x {k:   1}\n  d:\n    b: {k: 2}\nc:   *x\n"),
+    ("s:\n  b:\n    b: &x {k: 1}\nc: *x\n", ".s.a = .s.b | .s.a.b.k = 2 | sort_keys(..) | .s.a.z = .c", "c: &x {k: 1}\ns:\n  a:\n    b: &x {k: 2}\n    z: &x {k: 1}\n  b:\n    b: *x\n"),
+    ("a: &x\n  b:   *x\nc: 1\n", ". * {\"c\": 2}", "a: &x\n  b:   *x\nc: 2\n"),
     ("a: &x 1 # one\nb:   *x # two\nc: *x\n", "del(.a)", "b:   &x 1 # two\nc: *x\n"),
     ("a: &x\n  k: 1 # in\n  l:\n  - 1\nb: *x\nc: [*x, 2]\n", "del(.a)", "b: &x\n  k: 1 # in\n  l:\n  - 1\nc: [*x, 2]\n"),
     ("a: &x\n  k: 1\nc: [*x, {d: *x}]\n", "del(.a)", "c: [&x {k: 1}, {d: *x}]\n"),
@@ -205,8 +212,8 @@ FILES = [
 ]
 
 
-def run(binary, args, text=None, cwd=None):
-    r = subprocess.run([binary, *args], input=text, capture_output=True, cwd=cwd, env={"PATH": "/usr/bin:/bin"}, timeout=20)
+def run(binary, args, text=None, cwd=None, timeout=20):
+    r = subprocess.run([binary, *args], input=text, capture_output=True, cwd=cwd, env={"PATH": "/usr/bin:/bin"}, timeout=timeout)
     return r.returncode, r.stdout, r.stderr
 
 

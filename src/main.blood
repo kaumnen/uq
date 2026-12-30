@@ -176,7 +176,7 @@ priv fn print_all(mut w: Work, r: Ctx, o: Opts) needs { World, Posix } fails { B
         w.edited = by_spans(mut w, w.e.pool[r.at], o)?
         if w.edited is .Some(_) { return }
     }
-    if w.mends { w.e.lift_notes(w.mend) }
+    if w.mends { for i in 0..r.len { let id: u32 = w.e.pool[r.at + i]; w.e.lift_notes(id) } }
     // the same as `Tree.expect`
     if w.p.out.len() == 0 { w.p.out.reserve(std.num.min(w.e.src.len() * 2, 1 << 30)) }
     for i in 0..r.len {
@@ -299,7 +299,7 @@ priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
         at.lead = if lead.text.len() > 0 { w.e.t.keep(lead.text.view_of()) } else { yaml.Text {} }
         w.e.set_origin(id, at)
         if index == 0 && at.doc == 0 { w.root = id }
-        if w.mends { w.mend.starts_at(w.e.t.nodes[id].pos) }
+        if w.mends { w.e.starts(id, is_yaml && parser.has_anchors(), mut w.mend) }
         if w.by_rows {
             let p: Printer = Printer.new()
             try { p.node(mut w.e, id, o)?; w.before = .Some(p.out) } catch {

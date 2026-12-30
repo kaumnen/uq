@@ -402,7 +402,7 @@ priv fn Eval.expand_merge_old(mut e: Eval, map: u32) fails { Bad, Unsupported } 
     for i in 0..new.len() / 2 { e.add_pair(mut w, new[i * 2], new[i * 2 + 1]) }
 }
 
-priv fn Eval.is_inside(e: Eval, id: u32, map: u32) -> bool {
+pub fn Eval.is_inside(e: Eval, id: u32, map: u32) -> bool {
     let up: u32 = id
     while up != 0 && up != map { up = e.t.nodes[up].parent }
     up != 0

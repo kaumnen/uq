@@ -123,7 +123,7 @@ build: &defaults
 deploy: *defaults
 ```
 
-`-i` fails and leaves the file alone when there is no value for an alias, like after `.build alias = "nope"`. Without `-i`, `*defaults` is printed as it is.
+A copy that you change loses its anchor, so aliases further down still mean the first one. `-i` fails and leaves the file alone when there is no value for an alias, like after `.build alias = "nope"`, or when data would be inside of itself. Without `-i`, `*defaults` is printed as it is.
 
 These print the whole file again:
 
