@@ -643,6 +643,15 @@ def on_purpose(expr):
     return not all(WORD.fullmatch(w) for w in words)
 
 
+# strings, or names before a `:`
+NAME_AS_KEY = re.compile(STRING + r"|([{,]\s*)(?!(?i:true|false|null)\s*:)([A-Za-z_][\w-]*)(?=\s*:)")
+
+
+def for_yq(expr):
+    """with quotes around names that are keys, yq runs operators there"""
+    return NAME_AS_KEY.sub(lambda m: f'{m[1]}"{m[2]}"' if m[2] else m[0], expr)
+
+
 def render(tree):
     texts, holes = tree
     return texts[0] + "".join(render(h) + text for h, text in zip(holes, texts[1:]))
@@ -966,6 +975,7 @@ def check(yq, uq, case, timeout=TIMEOUT):
     got = execute(uq, row, HERE, timeout)
     if got[0] == UNSUPPORTED:
         return "unsupported", None, got
+    row = {**row, "expr": for_yq(row["expr"])}
     want = execute(yq, {**row, "env": {**ENV, **zones()}}, HERE, TIMEOUT)
     if want[0] not in (0, 1) and got[0] in (0, 1, want[0]):
         return "skipped", want, got
@@ -986,11 +996,11 @@ def check(yq, uq, case, timeout=TIMEOUT):
         if code != want[0]:
             return False
 
-        def run(who, *flags, text=False, case=row):
-            case = {**case, "flags": " ".join([case["flags"], *flags])}
+        def run(who, *flags, text=False):
+            asked = {**row, "flags": " ".join([row["flags"], *flags])}
             if text:
-                case["expr"] = render(only_text(tree, "to_json(0)" if who == "json" else "to_yaml"))
-            code, out, _ = execute(binary if who == "uq" else yq, case, HERE, TIMEOUT)
+                asked["expr"] = for_yq(render(only_text(tree, "to_json(0)" if who == "json" else "to_yaml")))
+            code, out, _ = execute(binary if who == "uq" else yq, asked, HERE, TIMEOUT)
             return out if code == want[0] else None
 
         def read(text):
@@ -1083,7 +1093,8 @@ def main():
                 found.setdefault((frozenset(operators(render(case.tree))), (want[0], got[0])), (case, want, got))
     for _, (case, want, got) in sorted(found.items(), key=lambda f: (like(*f[0]), size(f[1][0])))[:10]:
         print(shell(case, [yq, uq]))
-        print(f"  yq   exit {want[0]} {want[1][:500]!r}")
+        expr = render(case.tree)
+        print(f"  yq   exit {want[0]} {want[1][:500]!r}" + (f" for {for_yq(expr)}" if for_yq(expr) != expr else ""))
         print(f"  uq  exit {got[0]} {got[1][:500]!r} {got[2].strip()[:200]}")
     never = sorted((-n, op) for op, n in unsupported.items() if op not in same)
     if never:

@@ -88,7 +88,7 @@ def alike(want, got, about, doc):
     return bool(re.search(FLAT, about) and (odd or without_null(want) == without_null(got)))
 
 
-# `{a, "b", $c}` and names of operators with an argument as keys, like in jq
+# `{a, "b", $c}` and keys without quotes, like in jq
 SHORT_PAIR = re.compile(r'''\{(?:[^{}\[\]()]*,)?\s*(?:(?:""|\$?[A-Za-z_][\w-]*)\s*[,}]|[A-Za-z_][\w-]*\s*:)''')
 
 

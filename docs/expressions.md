@@ -243,7 +243,7 @@ tags: [web, eu]
 host: localhost # only for tests
 ```
 
-Before a `:` the names of operators without an argument, like `kind`, `type`, `key` or `length`, are run, so these need quotes: `{"kind": .kind}`.
+A key that is calculated goes into brackets: `{(.name): .db}`. A name before a `:` is always a key, also when there is an operator with that name, like in `{kind: .kind}`.
 
 ```sh
 uq -n '.name = "new" | .ports = [80, 443]'

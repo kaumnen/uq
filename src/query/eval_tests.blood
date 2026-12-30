@@ -68,8 +68,7 @@ test "new maps and filters from jq" {
         assert answer(".b | {a, kind, my-key}", doc) == "a: 2\nkind: Pod\nmy-key: 3\n"
         assert answer("{b: {a, z: .b.a}, \"c d\"} | .\"c d\" |= length", doc) == "b:\n  a: 1\n  z: 2\nc d: 5\n"
         assert answer(".a as $$x | {$$x, y: $$x, \"\\(.b.kind)\": 1}", doc) == "x: 1\ny: 1\nPod: 1\n"
-        // the operator
-        assert answer(".b | {kind: .kind}", doc) == "map: Pod\n" && answer(".b | {\"kind\": .kind}", doc) == "kind: Pod\n"
+        assert answer(".b | {kind: .kind, type: 1, key: 2}", doc) == "kind: Pod\ntype: 1\nkey: 2\n" && answer(".b | {(kind): .kind}", doc) == "map: Pod\n"
         assert answer("[.\"c d\"[] | (strings, numbers, objects.a, booleans)]", doc) == "bad"
         assert answer("[.\"c d\"[] | (strings, numbers, booleans)] | to_json(0)", doc) == "[\"x\",4,false]\n"
         assert answer("[.\"c d\"[] | values] | length", doc) == "4\n" && answer(".\"c d\"[] | objects | .a", doc) == "5\n"

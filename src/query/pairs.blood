@@ -44,8 +44,8 @@ priv fn lex_pair(s: [u8], mut at: u64, mut t: yaml.Tree, mut out: Vec<LexToken>)
     let name: [u8] = s[from..end]
     let short: bool = lex_ends_pair(s, end)
     if !short && !lex_has(s, lex_skip_gaps(s, end), ':') { return false }
-    if std.bytes.find_byte(name, 0, name.len, '-') < name.len { if lex_calculates(name) { return false } }
-    else if !short && lex_runs_alone(name) { return false }
+    // keys that are no text
+    if !short && (lex_any_case(name, "true") || lex_any_case(name, "false") || lex_any_case(name, "null")) { return false }
     out.push(lex_value(name, yaml.TAG_STR, mut t))
     if short {
         out.push(lex_op(.CreateMap))
@@ -65,25 +65,4 @@ priv fn lex_skip_gaps(s: [u8], from: u64) -> u64 {
 priv fn lex_ends_pair(s: [u8], from: u64) -> bool {
     let at: u64 = lex_skip_gaps(s, from)
     lex_has(s, at, ',') || lex_has(s, at, '}')
-}
-
-/// Is it an operator that needs nothing around it, or `true` and the like? `{type: 1}` has the type as key.
-priv fn lex_runs_alone(name: [u8]) -> bool {
-    if lex_any_case(name, "true") || lex_any_case(name, "false") || lex_any_case(name, "null") { return true }
-    for w in LEX_WORDS {
-        if lex_match(name, 0, w.name) == name.len && (exp_arity(w.op) == 0 || w.op == .First) && w.op != .AssignComment { return true }
-    }
-    false
-}
-
-/// `length-1` calculates, `my-key` is a name.
-priv fn lex_calculates(name: [u8]) -> bool {
-    let from: u64 = 0
-    while from <= name.len {
-        let end: u64 = std.bytes.find_byte(name, from, name.len, '-')
-        let part: [u8] = name[from..end]
-        if part.len == 0 || (lex_skip_digits(part, 0) < part.len && !lex_runs_alone(part)) { return false }
-        from = end + 1
-    }
-    true
 }
