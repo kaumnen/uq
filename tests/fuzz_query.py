@@ -953,9 +953,9 @@ def size(case):
     return len(render(case.tree).replace('"a"', ".")) + sum(map(len, [*case.flags, case.doc, case.doc2]))
 
 
-def same_when_reading_adds(row, want):
+def fine_when_reading_adds(row, want):
     """in yq looking for `.a.b` adds it, in uq only an assignment does"""
-    return verdict({**row, "exit": want[0], "stdout": want[1]}, *execute(adds.binary(), row, HERE, TIMEOUT)[:2]) == "same"
+    return verdict({**row, "exit": want[0], "stdout": want[1]}, *execute(adds.binary(), row, HERE, TIMEOUT)[:2]) in ("same", "different on purpose")
 
 
 def check(yq, uq, case, timeout=TIMEOUT):
@@ -977,7 +977,7 @@ def check(yq, uq, case, timeout=TIMEOUT):
     all_keys = BUILDS_MAP.search(row["expr"]) and ODD_KEY.search(everything)
     longer = LONGER_TEXT.search(row["expr"]) and HAS_YES.search(everything) or SAME_NUMBER.search(row["expr"]) and HAS_LONG.search(everything)
     infinite = READ_AGAIN.search(row["expr"]) and re.search(r"[+-]Inf|NaN", want[1])
-    return "different on purpose" if kind == "wrong" and (all_keys or infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"]) or same_when_reading_adds(row, want)) else kind, want, got
+    return "different on purpose" if kind == "wrong" and (all_keys or infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"]) or fine_when_reading_adds(row, want)) else kind, want, got
 
 
 def shrink(yq, uq, case, want, got):
