@@ -289,7 +289,7 @@ priv fn Editor.find_changes(mut e: Editor, t: uq.yaml.Tree, src: [u8]) fails { u
         for i in e.blocks[b].from..e.blocks[b].to {
             let x: Entry = e.r.entries[i].clone()
             let k: u64 = x.key.to_u64()
-            if x.key != 0 && e.to[k] != 0 { e.rename(x, t.bytes(src, t.nodes[e.to[k]].text)) }
+            if x.key != 0 && e.to[k] != 0 { e.rename(b, x, t.bytes(src, t.nodes[e.to[k]].text)) }
             if x.key != 0 && e.last[k] == i && e.to[k] != 0 { e.change(t, src, b, i, e.to[k])? }
             else if e.wiped && x.note.to > 0 { e.put(end_of_text(e.s, x.value.to, x.note.from), x.note.to, "", 0) }
         }
@@ -389,15 +389,17 @@ priv fn Editor.with_breaks(e: Editor, b: [u8]) -> std.bytes.Bytes {
     out
 }
 
-priv fn Editor.rename(mut e: Editor, x: Entry, name: [u8]) {
+/// Another name for a key in `block`, the sign stays in the column that all have.
+priv fn Editor.rename(mut e: Editor, block: u64, x: Entry, name: [u8]) {
     if e.old.bytes(e.s, e.old.nodes[x.key].text).eq(name) { return }
     if x.header { e.put(x.name.from, x.name.to, name, 0); return }
     let b: std.bytes.Bytes = e.key_text(name)
     let sign: u64 = skip_blanks(e.s, x.name.to)
-    if sign < x.name.to + 2 { e.put(x.name.from, x.name.to, b.view_of(), 0); return }
-    // the sign stays in its column
-    b.push_byte(' ')
-    while b.len() < sign - x.name.from { b.push_byte(' ') }
+    let gap: u64 = sign - x.name.to
+    let y: Style = e.style(block)
+    if gap == 0 || !has(e.o.delimiters, e.s[sign]) || (y.column == 0 && gap == 1) { e.put(x.name.from, x.name.to, b.view_of(), 0); return }
+    let blanks: u64 = if y.column > b.len() { y.column - b.len() } else if y.column > 0 { 1 } else { y.before }
+    for _ in 0..blanks { b.push_byte(' ') }
     e.put(x.name.from, sign, b.view_of(), 0)
 }
 
@@ -890,6 +892,7 @@ priv fn Editor.style_of(e: Editor, x: Block) -> Option<Style> {
     // they are all in one column, and that is no accident
     let lined: bool = true
     let sure: bool = false
+    let even: bool = true
     for i in x.from..x.to {
         let z: Entry = e.r.entries[i].clone()
         let sign: u64 = skip_blanks(s, z.name.to)
@@ -899,6 +902,7 @@ priv fn Editor.style_of(e: Editor, x: Block) -> Option<Style> {
         if count > 0 && width != z.name.to - z.name.from { sure = true }
         width = z.name.to - z.name.from
         y.column = sign - z.name.from
+        if count > 0 && y.before != sign - z.name.to { even = false }
         y.before = sign - z.name.to
         if y.before > 1 { sure = true }
         y.sign = s[sign]
@@ -915,6 +919,8 @@ priv fn Editor.style_of(e: Editor, x: Block) -> Option<Style> {
     if quotes == 0 { y.after = s[0..0].to_vec(); if y.before > 0 { y.after.push(' ') } }
     if count < 2 { y.airy = false }
     if !lined || !sure { y.column = 0 }
+    // one line with more blanks is no style
+    if !lined && !even { y.before = std.num.min(y.before, 1) }
     .Some(y)
 }
 

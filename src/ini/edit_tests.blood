@@ -32,6 +32,12 @@ test "ini edits keep the rest" {
         assert ini_edited(".b head_comment = \"new\"", doc) == doc.replace("; four", "; new")
         assert ini_edited("... comments = \"\"", doc) == "[a]\nx  = 'y'\n\n[b]\nz: %(x)s\nx: 1"
         assert ini_edited("sort_keys(..)", "b=1\r\n; a\r\na=2\r\n") == "; a\r\na=2\r\nb=1\r\n"
+        // a column has more than one line, one with more blanks alone is none
+        assert ini_edited(".ef = 3", "a   = 1\nbcd = 2\n") == "a   = 1\nbcd = 2\nef  = 3\n"
+        assert ini_edited("(.bcd | key) = \"e\"", "a   = 1\nbcd = 2\n") == "a   = 1\ne   = 2\n"
+        assert ini_edited(".ef = 3", "a = 1\nb   = 2\n") == "a = 1\nb   = 2\nef = 3\n"
+        assert ini_edited("(.b | key) = \"ef\"", "a = 1\nb   = 2\n") == "a = 1\nef = 2\n"
+        assert ini_edited(".ef = 3", "a  = 1\nbcd  = 2\n") == "a  = 1\nbcd  = 2\nef  = 3\n"
         assert ini_edited(".a = \"'b c'\"", "a = \"x\" ; y\n") == "a = 'b c' ; y\n"
         assert ini_edited(".a.y = 2", "[a]\nx=1\n[b]\n[a]\nx=2 ; c\n") == "[a]\nx=1\ny=2\n[b]\n[a]\nx=2 ; c\n"
     }

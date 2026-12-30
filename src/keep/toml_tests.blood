@@ -30,6 +30,11 @@ test "toml edits keep the rest" {
         assert toml_edited("a = [\n  1, # b\n  2,\n]\n", "a = [\n  # b\n  2,\n]\n") == "a = [\n  2,\n]\n"
         assert toml_edited("[a]\nb  = 1\n\n[c]\nd = 1\n", "[a]\nb = 1\ne = 2\n[c]\nd = 1\n") == "[a]\nb  = 1\ne  = 2\n\n[c]\nd = 1\n"
         assert toml_edited("[a]\nb  = 1\n\n[c]\nd = 1\n", "[c]\nd = 1\n") == "[c]\nd = 1\n"
+        // a column has more than one line, one with more blanks alone is none
+        assert toml_edited("a   = 1\nbcd = 2\n", "a = 1\nbcd = 2\nef = 3\n") == "a   = 1\nbcd = 2\nef  = 3\n"
+        assert toml_edited("abc = 1\nb   = 2\n", "abc = 1\nd = 3\n") == "abc = 1\nd   = 3\n"
+        assert toml_edited("a = 1\nb   = 2\n", "a = 1\nb = 2\nef = 3\n") == "a = 1\nb   = 2\nef = 3\n"
+        assert toml_edited("a  = 1\nbcd  = 2\n", "a = 1\nbcd = 2\nef = 3\n") == "a  = 1\nbcd  = 2\nef  = 3\n"
         assert toml_edited("a  = 1\r\nb = 2", "a = 1\nb = 3\n") == "a  = 1\r\nb = 3"
     }
 }

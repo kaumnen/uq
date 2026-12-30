@@ -349,8 +349,16 @@ priv fn TomlEdits.rename(mut d: TomlEdits, x: Toml, id: u32, name: [u8]) {
         let e: uq.toml.Entry = x.spans.entry(all[i])
         if (e.value != 0) != inner { continue }
         let n: uq.toml.Name = x.spans.name(e.from + part)
-        let put: uq.yaml.Text = d.k.put(out.view_of())
-        d.k.replace(x.s, n.at, n.end, put, VALUE)
+        let text: std.bytes.Bytes = std.bytes.Bytes.new()
+        text.push_bytes(out.view_of())
+        let end: u64 = n.end
+        if inner && e.from + part + 1 == e.to {
+            // the `=` stays in the column that all have
+            end = skip_blanks(x.s, n.end)
+            for _ in 0..x.gap_around(all[i], n.at - e.at + out.len(), true).0 { text.push_byte(' ') }
+        }
+        let put: uq.yaml.Text = d.k.put(text.view_of())
+        d.k.replace(x.s, n.at, end, put, VALUE)
     }
 }
 
@@ -612,14 +620,21 @@ priv fn Toml.gap_around(x: Toml, i: u64, len: u64, align: bool) -> (u64, u64) {
     let g: (u64, u64, u64) = x.gap_of(i)
     if g.0 == 0 || !align { return (std.num.min(g.0, 1), std.num.min(g.1, 1)) }
     // the longest key in a column has one space too
-    let column: bool = g.0 > 1
+    let column: bool = false
+    // or all have the same
+    let even: bool = true
+    let alone: bool = true
     let k: u64 = i
     while k > 0 && x.spans.entry(k - 1).value != 0 { k -= 1 }
     while !column && k < x.spans.entries.len() && x.spans.entry(k).value != 0 {
         let h: (u64, u64, u64) = x.gap_of(k)
-        column = h.0 > 1 && h.2 == g.2
+        column = k != i && (g.0 > 1 || h.0 > 1) && h.2 == g.2
+        even = even && h.0 == g.0
+        alone = alone && k == i
         k += 1
     }
+    if alone { column = g.0 > 1 }
+    if !column && even { return (g.0, std.num.min(g.1, 1)) }
     (if column && len < g.2 { g.2 - len } else { 1 }, std.num.min(g.1, 1))
 }
 
