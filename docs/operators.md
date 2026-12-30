@@ -67,6 +67,9 @@ uq '.users[] | select(.name == "ben") | key' app.yaml
 | `a // b` | `b` when `a` is null or false |
 | `if a then b elif c then d else e end` | |
 | `select(a)` | only what `a` is true for |
+| `empty` | no result, `a // empty` leaves out null and false |
+| `objects`, `arrays`, `scalars`, `iterables` | only maps, lists, single values, or maps and lists |
+| `strings`, `numbers`, `booleans`, `nulls`, `values` | only values of that type, `values` is all but null |
 | `any`, `all` | whether one item or all items are true |
 | `any_c(a)`, `all_c(a)` | the same with a condition |
 | `has("a")`, `has(0)` | whether there is a key or a place in a list |
@@ -76,12 +79,14 @@ uq '.users[] | select(.name == "ben") | key' app.yaml
 uq '.users | all_c(.age > 18)' app.yaml
 uq '.tags | contains(["eu"])' app.yaml
 uq '.db | has("user")' app.yaml
+uq '[.db[] | numbers]' app.yaml
 ```
 
 ```yaml
 true
 true
 false
+- 5432
 ```
 
 ## Math

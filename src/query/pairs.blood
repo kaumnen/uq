@@ -1,0 +1,89 @@
+/// Short pairs in new maps: `{a, "b c", $x}` and `{a: 1}`.
+namespace uq
+
+/// Is the next token the start of a pair?
+@inline
+priv fn lex_starts_pair(open: Vec<LexKind>, done: Vec<LexToken>) -> bool {
+    if open.len() == 0 || open[open.len() - 1] != .OpenObject { return false }
+    let last: LexToken = done[done.len() - 1]
+    last.kind == .OpenObject || (last.kind == .Operator && last.exp.op == .Union)
+}
+
+/// Keeps `open` at the brackets around the next token.
+@inline
+priv fn lex_nest(mut open: Vec<LexKind>, kind: LexKind) {
+    match kind {
+        .Operator => {}
+        .Open | .OpenList | .OpenDotList | .OpenObject => { open.push(kind) }
+        .Close | .CloseList | .CloseObject => { if open.len() > 0 { open.truncate(open.len() - 1) } }
+    }
+}
+
+/// Reads a short pair, or a key without quotes. False when it is something else.
+priv fn lex_pair(s: [u8], mut at: u64, mut t: yaml.Tree, mut out: Vec<LexToken>) -> bool fails { Bad, Unsupported } {
+    let from: u64 = at
+    if s[from] == '"' || s[from] == '$' {
+        let k: LexToken = lex_next(s, mut at, mut t)?
+        if !lex_ends_pair(s, at) { out.push(k); return true }
+        if s[from] == '$' {
+            out.push(lex_value(s[from + 1..at], yaml.TAG_STR, mut t))
+            out.push(lex_op(.CreateMap))
+            out.push(k)
+            return true
+        }
+        out.push(k)
+        out.push(lex_op(.CreateMap))
+        out.push(LexToken { kind: .OpenDotList })
+        out.push(k)
+        out.push(LexToken { kind: .CloseList, exp: Exp { flags: EXACT } })
+        return true
+    }
+    if !lex_is_letter(s[from]) || lex_is_digit(s[from]) { return false }
+    let end: u64 = from
+    while end < s.len && lex_in_name(s[end]) { end += 1 }
+    let name: [u8] = s[from..end]
+    let short: bool = lex_ends_pair(s, end)
+    if !short && !lex_has(s, lex_skip_gaps(s, end), ':') { return false }
+    if std.bytes.find_byte(name, 0, name.len, '-') < name.len { if lex_calculates(name) { return false } }
+    else if !short && lex_runs_alone(name) { return false }
+    out.push(lex_value(name, yaml.TAG_STR, mut t))
+    if short {
+        out.push(lex_op(.CreateMap))
+        out.push(lex_path(name, false, mut t))
+    }
+    at = end
+    true
+}
+
+/// Goes over blanks and comments.
+priv fn lex_skip_gaps(s: [u8], from: u64) -> u64 {
+    let at: u64 = lex_skip_blanks(s, from)
+    while lex_has(s, at, '#') { at = lex_skip_blanks(s, std.bytes.find_byte(s, at, s.len, '\n')) }
+    at
+}
+
+priv fn lex_ends_pair(s: [u8], from: u64) -> bool {
+    let at: u64 = lex_skip_gaps(s, from)
+    lex_has(s, at, ',') || lex_has(s, at, '}')
+}
+
+/// Is it an operator that needs nothing around it, or `true` and the like? `{type: 1}` has the type as key.
+priv fn lex_runs_alone(name: [u8]) -> bool {
+    if lex_any_case(name, "true") || lex_any_case(name, "false") || lex_any_case(name, "null") { return true }
+    for w in LEX_WORDS {
+        if lex_match(name, 0, w.name) == name.len && (exp_arity(w.op) == 0 || w.op == .First) && w.op != .AssignComment { return true }
+    }
+    false
+}
+
+/// `length-1` calculates, `my-key` is a name.
+priv fn lex_calculates(name: [u8]) -> bool {
+    let from: u64 = 0
+    while from <= name.len {
+        let end: u64 = std.bytes.find_byte(name, from, name.len, '-')
+        let part: [u8] = name[from..end]
+        if part.len == 0 || (lex_skip_digits(part, 0) < part.len && !lex_runs_alone(part)) { return false }
+        from = end + 1
+    }
+    true
+}

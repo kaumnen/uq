@@ -88,11 +88,21 @@ def alike(want, got, about, doc):
     return bool(re.search(FLAT, about) and (odd or without_null(want) == without_null(got)))
 
 
+# `{a, "b", $c}` and names of operators with an argument as keys, like in jq
+SHORT_PAIR = re.compile(r'''\{(?:[^{}\[\]()]*,)?\s*(?:(?:""|\$?[A-Za-z_][\w-]*)\s*[,}]|[A-Za-z_][\w-]*\s*:)''')
+
+
+def short_pair(expr):
+    return SHORT_PAIR.search(re.sub(r'"(?:\\.|[^"\\])*"', '""', expr))
+
+
 def verdict(case, code, stdout):
     if code == UNSUPPORTED:
         return "unsupported"
     if (code, stdout) == (case["exit"], case["stdout"]):
         return "same"
+    if (code, case["exit"]) == (0, 1) and short_pair(case.get("expr", "")):
+        return "different on purpose"
     about, doc = f"{case.get('flags')} {case.get('expr')}", f"{case.get('doc')}{case.get('doc2')}"
     return "different on purpose" if code == case["exit"] and alike(case["stdout"], stdout, about, doc) else "wrong"
 

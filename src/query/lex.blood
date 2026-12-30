@@ -50,6 +50,7 @@ priv fn lex_op(op: Op) -> LexToken { LexToken { exp: Exp { op: op } } }
 
 priv fn lex_all(s: [u8], mut t: yaml.Tree) -> Vec<LexToken> fails { Bad, Unsupported } {
     let out: Vec<LexToken> = Vec.with_capacity<LexToken>(s.len / 3 + 4)
+    let open: Vec<LexKind> = []
     let at: u64 = 0
     while at < s.len {
         if s[at] == '#' {
@@ -70,7 +71,10 @@ priv fn lex_all(s: [u8], mut t: yaml.Tree) -> Vec<LexToken> fails { Bad, Unsuppo
             at = word
             continue
         }
-        out.push(lex_next(s, mut at, mut t)?)
+        if lex_starts_pair(open, out) && lex_pair(s, mut at, mut t, mut out)? { continue }
+        let k: LexToken = lex_next(s, mut at, mut t)?
+        lex_nest(mut open, k.kind)
+        out.push(k)
     }
     out
 }
@@ -82,17 +86,7 @@ priv fn lex_bad(s: [u8], at: u64) -> Bad {
 }
 
 /// Words of jq that are not there, and what to write.
-priv const LEX_TIPS: [(str, str); 21] = [
-    ("empty", "`select(false)`, or `.a | select(. != null)` for a value that can be missing")
-    ("objects", "`select(kind == \"map\")`")
-    ("arrays", "`select(kind == \"seq\")`")
-    ("scalars", "`select(kind == \"scalar\")`")
-    ("iterables", "`select(kind != \"scalar\")`")
-    ("strings", "`select(type == \"!!str\")`")
-    ("numbers", "`select(type == \"!!int\" or type == \"!!float\")`")
-    ("booleans", "`select(type == \"!!bool\")`")
-    ("nulls", "`select(. == null)`")
-    ("values", "`select(. != null)`")
+priv const LEX_TIPS: [(str, str); 11] = [
     ("add", "`.[] as $$x ireduce (0; . + $$x)`, or `join(\"\")` for text")
     ("reduce", "`.[] as $$x ireduce (0; . + $$x)`")
     ("gsub", "`sub(\"a\", \"b\")`, it replaces all matches")
@@ -110,34 +104,10 @@ priv const LEX_TIPS: [(str, str); 21] = [
 @cold
 priv fn lex_tip(s: [u8], at: u64) -> str {
     let end: u64 = at
-    while end < s.len && (lex_is_letter(s[end]) || s[end] == '_' || (end > at && lex_is_digit(s[end]))) { end += 1 }
-    if end == at { return "" }
+    while end < s.len && lex_is_letter(s[end]) { end += 1 }
     let word: str = std.text.from_utf8_lossy(s[at..end])
-    let next: u64 = lex_skip_blanks(s, end)
-    let is_key: bool = next < s.len && (s[next] == ':' || s[next] == ',' || s[next] == '}')
-    if is_key && lex_in_map(s, at) { return ", keys in new maps need quotes and a value: `{\"$word\": .$word}`" }
     for t in LEX_TIPS { if t.0 == word { return ", there is no `$word`, use ${t.1}" } }
     ""
-}
-
-/// Is there a `{` or a `,` in one before `at`?
-@cold
-priv fn lex_in_map(s: [u8], at: u64) -> bool {
-    let open: Vec<u8> = []
-    let last: u8 = 0
-    let i: u64 = 0
-    while i < at {
-        let c: u8 = s[i]
-        if c == '"' {
-            i += 1
-            while i < at && s[i] != '"' { i += if s[i] == '\\' { 2 } else { 1 } }
-        }
-        if c == '{' || c == '[' || c == '(' { open.push(c) }
-        if (c == '}' || c == ']' || c == ')') && open.len() > 0 { open.truncate(open.len() - 1) }
-        if c != ' ' && c != '\t' && c != '\n' { last = c }
-        i += 1
-    }
-    open.len() > 0 && open[open.len() - 1] == '{' && (last == '{' || last == ',')
 }
 
 /// `==`, `!=`, `>=`, `<=`, `>` or `<`, and where it ends

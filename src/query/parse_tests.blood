@@ -76,10 +76,19 @@ test "short words for longer expressions" {
     assert exp_right(q, q.root).op == .Reduce
 }
 
+test "// empty" {
+    for s in [".a // empty", ".a // (empty)", ".a // .b // empty", "(.a // .b) // empty"] {
+        let p: Parsed = exp_parse(s)?
+        assert p.root.op == .Pipe && exp_right(p, p.root).op == .Select
+    }
+    assert exp_parse(".a // .b")?.root.op == .Alternative && exp_parse("empty // .a")?.root.op == .Alternative
+    for i in 0..LEX_FILTERS.len() { let p: Parsed = exp_parse(LEX_FILTERS[i].0)?; assert exp_right(p, p.root).op == .Select }
+}
+
 test "arguments and brackets have to fit" {
     assert exp_refuses("1 +") && exp_refuses("select") && exp_refuses(". .")
     assert !exp_refuses("first") && !exp_refuses(".a | first") && exp_refuses("limit")
-    assert exp_refuses("(.a") && exp_refuses(".a)") && exp_refuses("[.a)") && exp_refuses("{a: 1]")
+    assert exp_refuses("(.a") && exp_refuses(".a)") && exp_refuses("[.a)") && exp_refuses("{a: 1]") && exp_refuses("{a b}") && exp_refuses("{a,}")
 }
 
 test "if, then, elif, else and end come in order" {

@@ -164,6 +164,19 @@ priv const LEX_WORDS: [LexWord; 150] = [
     LexWord { name: "pivot", op: .Pivot },
 ]
 
+/// Words of jq that are a filter here. Before a `:` in a new map they are only a name.
+priv const LEX_FILTERS: [(str, str); 9] = [
+    ("objects", "select(kind == \"map\")")
+    ("arrays", "select(kind == \"seq\")")
+    ("scalars", "select(kind == \"scalar\")")
+    ("iterables", "select(kind != \"scalar\")")
+    ("strings", "select(type == \"!!str\")")
+    ("numbers", "select(type == \"!!int\" or type == \"!!float\")")
+    ("booleans", "select(type == \"!!bool\")")
+    ("nulls", "select(. == null)")
+    ("values", "select(. != null)")
+]
+
 /// Where the name ends in `s`, 0 when it is something else.
 @inline
 priv fn lex_match(s: [u8], from: u64, name: [u8]) -> u64 {
@@ -260,6 +273,10 @@ priv fn lex_keyword(s: [u8], mut at: u64, mut t: yaml.Tree) -> LexToken fails { 
     if word.eq("end") { return LexToken { kind: .Close, step: .End } }
     if lex_any_case(word, "true") || lex_any_case(word, "false") { return lex_value(word, yaml.TAG_BOOL, mut t) }
     if lex_any_case(word, "null") { return lex_value(word, yaml.TAG_NULL, mut t) }
+    if word.eq("empty") { return lex_op(.Empty) }
+    for i in 0..LEX_FILTERS.len() {
+        if word.eq(LEX_FILTERS[i].0) { return LexToken { exp: Exp { op: .Sugar, num: SUGAR_FILTERS + i.to_i64() } } }
+    }
     fail lex_bad(s, from)
 }
 

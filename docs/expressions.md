@@ -231,6 +231,20 @@ admins:
   - ana
 ```
 
+Keys can go without quotes, and a key alone takes its value from the input:
+
+```sh
+uq '{name, tags, host: .db.host}' app.yaml
+```
+
+```yaml
+name: shop
+tags: [web, eu]
+host: localhost # only for tests
+```
+
+Before a `:` the names of operators without an argument, like `kind`, `type`, `key` or `length`, are run, so these need quotes: `{"kind": .kind}`.
+
 ```sh
 uq -n '.name = "new" | .ports = [80, 443]'
 ```
@@ -252,6 +266,15 @@ uq '.cache.size // 50' app.yaml
 
 ```yaml
 50
+```
+
+With `empty` there is no result then:
+
+```sh
+uq '.cache.size // empty' app.yaml
+```
+
+```yaml
 ```
 
 ```sh

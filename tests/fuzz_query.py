@@ -5,7 +5,7 @@ OP_FILTER is a comma list like map,|=,style=,index. Every expression then has at
 import collections, functools, json, os, random, re, shlex, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import adds, fetch
-from run import HERE, UNSUPPORTED, argv, execute, verdict
+from run import HERE, UNSUPPORTED, argv, execute, short_pair, verdict
 
 TIMEOUT = 4
 ENV = {"NAME": "cat", "NUM": "3", "MAP": "{a: 1, b: [x]}"}
@@ -635,6 +635,8 @@ def on_purpose(expr):
     """whether uq reads it differently from yq on purpose"""
     inner = [m[0][1:-1].replace('\\"', '"') for m in re.finditer(STRING, expr)] if "eval" in expr else []
     if any(map(DIFFERENT.search, [expr, *inner])) or DELETED_KEY.search(expr):
+        return True
+    if any(map(short_pair, [expr, *inner])):
         return True
     # `keysdel` is not `keys` and `del`
     words = re.findall(r"(?<![\w.$@+?-])(?:(?<!\*)|(?![cdn]))[A-Za-z_]\w*", re.sub(STRING, '""', expr))

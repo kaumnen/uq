@@ -3,6 +3,8 @@ namespace uq
 
 priv const SUGAR_ROOT: i64 = 0
 priv const SUGAR_ARRAY_TO_MAP: i64 = 1
+/// the first of `LEX_FILTERS`
+priv const SUGAR_FILTERS: i64 = 2
 
 /// An operator with a higher number takes its arguments first.
 priv fn exp_precedence(op: Op) -> u8 {
@@ -209,12 +211,32 @@ priv fn exp_add(mut b: ExpBuilder, op: Exp, mut t: yaml.Tree, mut exps: Vec<Exp>
         b.deep.truncate(has - wants)
     }
     if deep == DEEPEST { fail Unsupported { what: "expressions with more than 2,000 levels" } }
+    if x.op == .Alternative {
+        x = exp_or_nothing(x, mut exps)
+        if x.op == .Pipe { deep += 1 }
+    }
     b.done.push(exps.len().to_u32())
     b.deep.push(deep + 1)
     exps.push(x)
 }
 
+/// `.a // empty` is `.a | select(.)`, and `.a // .b // empty` is `.a // .b | select(.)`.
+priv fn exp_or_nothing(x: Exp, mut exps: Vec<Exp>) -> Exp {
+    let r: Exp = exps[x.rhs]
+    if r.op == .Empty {
+        exps.push(Exp { op: .Dot })
+        exps.push(Exp { op: .Select, rhs: exps.len().to_u32() - 1, flags: ALONE })
+        return Exp { op: .Pipe, lhs: x.lhs, rhs: exps.len().to_u32() - 1 }
+    }
+    if r.op == .Pipe && exps[r.rhs].op == .Select && exps[r.rhs].flags & ALONE != 0 {
+        exps.push(Exp { rhs: r.lhs, ..x })
+        return Exp { op: .Pipe, lhs: exps.len().to_u32() - 1, rhs: r.rhs }
+    }
+    x
+}
+
 priv fn exp_sugar(which: i64) -> str {
+    if which >= SUGAR_FILTERS { return LEX_FILTERS[(which - SUGAR_FILTERS).to_u64()].1 }
     if which == SUGAR_ROOT { "parent(-1)" } else { "(.[] | select(. != null) ) as $$i ireduce({}; .[$$i | key] = $$i)" }
 }
 

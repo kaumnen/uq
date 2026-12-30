@@ -253,7 +253,7 @@ def tools(s, root):
         ("convert", dict(file="app.yaml", output_format="png"), "`output_format` can only be"),
         ("query", dict(text="a: [1]\n---\na: [2]\n", expression="[.[].a]"), "There are 2 documents, an expression runs on each of them, without `.[]`"),
         ("query", dict(text="a: [1]\n---\na: [2]\n", expression="[.[].a]", all_documents=True), "this is about all of them without `.[]`"),
-        ("query", dict(file="app.yaml", expression="{name}"), 'need quotes and a value: `{"name": .name}`'),
+        ("query", dict(file="app.yaml", expression="{name + 1}"), "invalid expression at 'name + 1}'"),
         ("query", dict(file="app.yaml", expression=".users | add"), "there is no `add`"),
         ("query", dict(file="app.yaml", expression=".", all_documents="true"), "`all_documents` has to be true or false"),
         ("outline", dict(file="app.yaml", depth=-1), "`depth`"),

@@ -61,6 +61,24 @@ test "a new map keeps all keys of its values" {
     }
 }
 
+test "new maps and filters from jq" {
+    provide { Sealed } {
+        let doc: str = "a: 1\nb: {a: 2, kind: Pod, my-key: 3}\nc d: [x, 4, null, {a: 5}, false]\n"
+        assert answer("{a, \"c d\": .b.a}", doc) == "a: 1\nc d: 2\n"
+        assert answer(".b | {a, kind, my-key}", doc) == "a: 2\nkind: Pod\nmy-key: 3\n"
+        assert answer("{b: {a, z: .b.a}, \"c d\"} | .\"c d\" |= length", doc) == "b:\n  a: 1\n  z: 2\nc d: 5\n"
+        assert answer(".a as $$x | {$$x, y: $$x, \"\\(.b.kind)\": 1}", doc) == "x: 1\ny: 1\nPod: 1\n"
+        // the operator
+        assert answer(".b | {kind: .kind}", doc) == "map: Pod\n" && answer(".b | {\"kind\": .kind}", doc) == "kind: Pod\n"
+        assert answer("[.\"c d\"[] | (strings, numbers, objects.a, booleans)]", doc) == "bad"
+        assert answer("[.\"c d\"[] | (strings, numbers, booleans)] | to_json(0)", doc) == "[\"x\",4,false]\n"
+        assert answer("[.\"c d\"[] | values] | length", doc) == "4\n" && answer(".\"c d\"[] | objects | .a", doc) == "5\n"
+        assert answer(".\"c d\" | map(if . == 4 then empty else . end) | length", doc) == "4\n"
+        assert answer("[(.b.a, .b.x, .\"c d\"[4]) | . // empty] | to_json(0)", doc) == "[2]\n"
+        assert answer(".x // .y // empty", doc) == "" && answer(".x // .a // empty", doc) == "1\n" && answer("empty", doc) == ""
+    }
+}
+
 test "assignment" {
     provide { Sealed } {
         assert answer(".a = .b", "a: 1 # one\nb: {c: 2}\n") == "a: {c: 2} # one\nb: {c: 2}\n"

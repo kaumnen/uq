@@ -3,6 +3,7 @@ import functools, glob, hashlib, os, shutil, subprocess, sys, tempfile
 from fetch import CACHE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXE = ".exe" if os.name == "nt" else ""
 OFF, ON = "const READING_ADDS: bool = false", "const READING_ADDS: bool = true"
 
 
@@ -13,7 +14,7 @@ def binary():
     for f in files:
         with open(f, "rb") as b:
             key.update(f.encode() + b.read())
-    out = os.path.join(CACHE, f"uq-adds-{key.hexdigest()[:16]}" + (".exe" if os.name == "nt" else ""))
+    out = os.path.join(CACHE, f"uq-adds-{key.hexdigest()[:16]}" + EXE)
     if os.path.exists(out):
         return out
     blood = shutil.which("blood") or os.path.expanduser("~/.blood/bin/blood")
@@ -28,7 +29,7 @@ def binary():
                 text = text.replace(OFF, ON)
             with open(to, "w", encoding="utf-8", newline="") as b:
                 b.write(text)
-        new = os.path.join(tmp, "uq-new")
+        new = os.path.join(tmp, "uq-new" + EXE)
         r = subprocess.run([blood, "build", "uq.main", "-o", new], cwd=tmp, capture_output=True, text=True)
         if r.returncode:
             sys.exit(r.stdout + r.stderr)

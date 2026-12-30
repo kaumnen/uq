@@ -45,9 +45,24 @@ test "tips for words of jq" {
         assert parts.len() > 2
         for i in 0..parts.len() { if i % 2 == 1 { let e: Eval = Eval.new(); assert e.parse(parts[i])? > 0 } }
     }
-    let key: str = ", keys in new maps need quotes and a value: "
-    assert lex_message(".a | {b1, c}").ends_with("$key`{\"b1\": .b1}`") && lex_message("{\"a}\": [1], c: .d}").ends_with("$key`{\"c\": .c}`")
     assert lex_message("[b, c]") == "invalid expression at 'b, c]'" && lex_message("{\"a\": b}") == "invalid expression at 'b}'"
+}
+
+test "short pairs in new maps" {
+    let pair: Vec<Op> = lex_ops("{\"a\": .a}")?
+    for s in ["{a: .a}", "{a}", "{ a # one\n }", "{my-key}", "{a1:.a}", "{length}", "{if}"] {
+        let ops: Vec<Op> = lex_ops(s)?
+        assert ops.len() == 5 && ops[2] == .CreateMap && ops[3] == .Path && ops[1] == .Value
+    }
+    assert pair.len() == 5 && lex_ops("{$$x}")?[3] == .Variable && lex_ops("{$$x: 1}")?[1] == .Variable
+    assert lex_ops("{\"a b\"}")?.len() == 7 && lex_ops("{a, b, \"c\": 1}")?.len() == 13
+    // these are operators
+    assert lex_ops("{keys: 1}")?[1] == .Keys && lex_ops("{\"a\": 1, sort_keys: 2}")?[5] == .Value && lex_ops("{first: 1}")?[1] == .First
+    assert lex_ops("{length-1: 2}")?.len() == 6 && lex_ops("{length-x: 2}")?.len() == 5
+    // and these need an argument
+    for s in ["{select: 1}", "{and: 1}", "{if: 1}", "{env: 1}", "{values: 1}"] { assert lex_ops(s)?[1] == .Value }
+    // only at the start of a pair
+    for s in ["a: 1", "{(a): 1}", "{a + 1: 2}", "{\"a\": [b, c]}", "{\"a\": if 1 then b, c end}", "{a.b: 1}", "{1a: 1}", "[a]", ".[a:b]"] { assert lex_refuses(s) }
 }
 
 test "a path stops at some characters only" {
