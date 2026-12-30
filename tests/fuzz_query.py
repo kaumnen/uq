@@ -4,7 +4,7 @@
 OP_FILTER is a comma list like map,|=,style=,index. Every expression then has at least one of them."""
 import collections, functools, json, os, random, re, shlex, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
-import fetch
+import adds, fetch
 from run import HERE, UNSUPPORTED, argv, execute, verdict
 
 TIMEOUT = 4
@@ -951,6 +951,11 @@ def size(case):
     return len(render(case.tree).replace('"a"', ".")) + sum(map(len, [*case.flags, case.doc, case.doc2]))
 
 
+def same_when_reading_adds(row, want):
+    """in yq looking for `.a.b` adds it, in uq only an assignment does"""
+    return verdict({**row, "exit": want[0], "stdout": want[1]}, *execute(adds.binary(), row, HERE, TIMEOUT)[:2]) == "same"
+
+
 def check(yq, uq, case, timeout=TIMEOUT):
     row = recorded(case)
     got = execute(uq, row, HERE, timeout)
@@ -961,7 +966,7 @@ def check(yq, uq, case, timeout=TIMEOUT):
         return "skipped", want, got
     kind = verdict({**row, "exit": want[0], "stdout": want[1]}, *got[:2])
     lost_row = (want[0], got[0]) == (1, 0) and (LOST_ROW.search(row["expr"]) or "csv encoding only works for arrays, got:" in want[2])
-    no_text = (want[0], got[0]) == (0, 1) and NULL_IN_XML.search(row["expr"])
+    no_text = want[0] != got[0] and NULL_IN_XML.search(row["expr"])
     merged = "<<" in case.doc + case.doc2 + row["expr"] and SPLIT_MERGE.search(row["expr"])
     inner = [m[0][1:-1].replace('\\"', '"') for m in re.finditer(STRING, row["expr"])] if "eval" in row["expr"] else []
     fixed = (case.doc2 or "ea" in case.flags) and any(FIXED_LIST.search(re.sub(STRING, "0", x)) for x in [row["expr"], *inner])
@@ -970,7 +975,7 @@ def check(yq, uq, case, timeout=TIMEOUT):
     all_keys = BUILDS_MAP.search(row["expr"]) and ODD_KEY.search(everything)
     longer = LONGER_TEXT.search(row["expr"]) and HAS_YES.search(everything) or SAME_NUMBER.search(row["expr"]) and HAS_LONG.search(everything)
     infinite = READ_AGAIN.search(row["expr"]) and re.search(r"[+-]Inf|NaN", want[1])
-    return "different on purpose" if kind == "wrong" and (all_keys or infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"])) else kind, want, got
+    return "different on purpose" if kind == "wrong" and (all_keys or infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"]) or same_when_reading_adds(row, want)) else kind, want, got
 
 
 def shrink(yq, uq, case, want, got):
@@ -1010,6 +1015,7 @@ def main():
     if len(sys.argv) not in (2, 3, 4, 5):
         sys.exit(__doc__)
     uq, yq = os.path.abspath(sys.argv[1]), fetch.yq()
+    adds.binary()
     seconds, seed = float((sys.argv[2:] or ["30"])[0]), int((sys.argv[3:] or ["1"])[0])
     wanted = {NAMES.get(plain_name(op), op) for op in "".join(sys.argv[4:]).split(",") if op}
     known = {"glob", "traverse", "*+", "*?", "*n", "*d", "*c"}.union(*(row[4] for rows in TABLES.values() for row in rows))

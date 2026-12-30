@@ -194,13 +194,14 @@ pub fn Eval.delete(mut e: Eval, c: Ctx, gone: Ctx) -> Ctx fails { Bad, Unsupport
     while i > 0 {
         i -= 1
         let id: u32 = e.pool[gone.at + i]
+        if e.is_loose(id) { if alone > 0 { alone -= 1 }; continue }
         let parent: u32 = e.t.nodes[id].parent
         if alone > 0 { alone -= 1 } else if parent != 0 {
             let from: u32 = i
             while from > 0 && e.t.nodes[e.pool[gone.at + from - 1]].parent == parent { from -= 1 }
             if i - from > 8 {
                 let all: Vec<u32> = []
-                for k in from..i + 1 { all.push(e.pool[gone.at + k]) }
+                for k in from..i + 1 { let one: u32 = e.pool[gone.at + k]; if !e.is_loose(one) { all.push(one) } }
                 if e.delete_many(parent, all)? { i = from; continue }
             }
             alone = i - from
@@ -215,6 +216,8 @@ pub fn Eval.delete(mut e: Eval, c: Ctx, gone: Ctx) -> Ctx fails { Bad, Unsupport
         match e.kind(parent) {
             .Map => e.delete_key(parent, s)?
             .Seq => e.delete_item(parent, s)?
+            // the place was not there
+            .Scalar if e.is_null(parent) => {}
             _ => fail Bad { msg: "cannot delete nodes from parent of tag ${e.tag_name(parent)}" }
         }
     }

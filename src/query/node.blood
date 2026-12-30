@@ -388,7 +388,8 @@ pub fn Eval.set_hcl_look(mut e: Eval, id: u32, style: u8) {
 
 /// To call before a node changes.
 @inline
-pub fn Eval.touch(e: Eval, id: u32) fails { Unsupported } {
+pub fn Eval.touch(mut e: Eval, id: u32) fails { Unsupported } {
+    if e.loose.len() > 0 { e.hang_in(id)? }
     if id.to_u64() < e.shared.len() && e.shared[id] { fail Unsupported { what: "changing a value that another place shares" } }
 }
 

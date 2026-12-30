@@ -1,0 +1,129 @@
+/// Places that an expression looked for and that are not there. Reading doesn't change the data: such a null knows its parent
+/// and its key, but only becomes a part of the parent when something changes it.
+namespace uq
+
+/// `tests/adds.py` makes this true to compare with programs in which reading adds what is not there.
+pub const READING_ADDS: bool = false
+
+@derive(Copy)
+pub struct Loose {
+    /// 0 for one in a list
+    pub key: u32 = 0
+    pub val: u32 = 0
+    /// it is a part of its parent now
+    pub hangs: bool = false
+}
+
+pub fn Eval.new_null(mut e: Eval) -> u32 {
+    let null: yaml.Text = e.null
+    e.t.add(yaml.Node { text: null, tag: yaml.TAG_NULL })
+}
+
+priv fn Eval.loose_name(e: Eval, parent: u32, index: i64, key: yaml.Text) -> u64 {
+    let h: u64 = if index >= 0 { index.to_u64() } else { std.hash.xxh64(e.text(key), 0) }
+    (parent.to_u64() << 32) | (h & 0xffff_ffff)
+}
+
+/// The one at `index`, or with `key` when that is -1.
+pub fn Eval.find_loose(e: Eval, parent: u32, index: i64, key: yaml.Text) -> Option<u64> {
+    if e.loose.len() == 0 { return .None }
+    let .Some(i) = e.loose_at.lookup(e.loose_name(parent, index, key)) else { return .None }
+    let x: Loose = e.loose[i]
+    if x.hangs || (x.key == 0) != (index >= 0) { return .None }
+    let same: bool = if x.key == 0 { index_of(e.t.nodes[x.val].key).to_i64() == index } else { e.value(x.key).eq(e.text(key)) }
+    if same { .Some(i) } else { .None }
+}
+
+pub fn Eval.loose_item(mut e: Eval, seq: u32, index: i64) -> u32 {
+    if e.find_loose(seq, index, yaml.Text {}) is .Some(i) { return e.loose[i].val }
+    let val: u32 = e.new_null()
+    e.t.nodes[val].parent = seq
+    e.t.nodes[val].key = NEW_INDEX | index.to_u32()
+    e.loose_at.insert(e.loose_name(seq, index, yaml.Text {}), e.loose.len())
+    e.loose.push(Loose { val: val })
+    val
+}
+
+/// Adds the null for `key` to the pool.
+pub fn Eval.give_loose(mut e: Eval, map: u32, key: yaml.Text, flags: u32) {
+    if e.find_loose(map, -1, key) is .Some(i) { return e.push_loose(i, flags) }
+    let k: u32 = e.new_key(key)
+    e.give_loose_key(map, k, flags)
+}
+
+/// The same with a new node for the key.
+pub fn Eval.give_loose_key(mut e: Eval, map: u32, key: u32, flags: u32) {
+    let text: yaml.Text = e.t.nodes[key].text
+    if e.find_loose(map, -1, text) is .Some(i) { return e.push_loose(i, flags) }
+    let val: u32 = e.new_null()
+    let own: u32 = e.t.nodes[key].key
+    if own != 0 && own != yaml.IS_KEY { e.keyed_keys = true }
+    e.t.nodes[key].parent = map
+    e.t.nodes[key].key = yaml.IS_KEY
+    e.t.nodes[val].parent = map
+    e.t.nodes[val].key = key
+    let i: u64 = e.loose.len()
+    e.loose_at.insert(e.loose_name(map, -1, text), i)
+    e.loose.push(Loose { key: key, val: val })
+    e.push_loose(i, flags)
+}
+
+priv fn Eval.push_loose(mut e: Eval, i: u64, flags: u32) {
+    let x: Loose = e.loose[i]
+    if flags & WITH_KEYS != 0 { e.pool.push(x.key) }
+    if flags & NO_VALUES == 0 { e.pool.push(x.val) }
+}
+
+/// Makes the one for `key` a part of `map` and adds it to the pool, false when there is none.
+pub fn Eval.take_loose(mut e: Eval, map: u32, key: yaml.Text, flags: u32) -> bool fails { Unsupported } {
+    let .Some(i) = e.find_loose(map, -1, key) else { return false }
+    e.hang_in(e.loose[i].val)?
+    e.push_loose(i, flags)
+    true
+}
+
+/// They are in the order of their ids.
+priv fn Eval.loose_place(e: Eval, id: u32) -> Option<u64> {
+    let lo: u64 = 0
+    let hi: u64 = e.loose.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2
+        if e.loose[mid].val < id { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == e.loose.len() || e.loose[lo].hangs || (e.loose[lo].val != id && e.loose[lo].key != id) { .None } else { .Some(lo) }
+}
+
+pub fn Eval.is_loose(e: Eval, id: u32) -> bool { e.loose.len() > 0 && e.loose_place(id) is .Some(_) }
+
+/// Makes `id` a part of its parent when it is loose, and the parent before that.
+pub fn Eval.hang_in(mut e: Eval, id: u32) fails { Unsupported } {
+    let .Some(i) = e.loose_place(id) else { return }
+    let x: Loose = e.loose[i]
+    e.loose[i].hangs = true
+    let parent: u32 = e.t.nodes[x.val].parent
+    e.touch(parent)?
+    if e.is_null(parent) && e.first(parent) == 0 {
+        e.t.nodes[parent].kind = if x.key == 0 { .Seq } else { .Map }
+        e.t.nodes[parent].tag = 0
+    }
+    if x.key == 0 {
+        let index: i64 = index_of(e.t.nodes[x.val].key).to_i64()
+        let w: Tail = e.tail(parent)
+        // it can be something else by now
+        if !(e.kind(parent) is .Seq) || index < w.count.to_i64() { return }
+        e.loose[i].hangs = false
+        e.fill(mut w, index)
+        return
+    }
+    if !(e.kind(parent) is .Map) { return }
+    let w: Tail = Tail { parent: parent }
+    let k: u32 = e.first(parent)
+    while k != 0 {
+        if e.value(k).eq(e.value(x.key)) { return }
+        let v: u32 = e.next(k)
+        w = Tail.after(parent, v)
+        k = e.next(v)
+    }
+    if e.first(parent) == 0 { e.set_look(parent, 0) }
+    e.link_pair(mut w, x.key, x.val)
+}

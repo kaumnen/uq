@@ -112,6 +112,8 @@ pub const NO_EMPTY: u32 = 1 << 20
 pub const FAIL_FAST: u32 = 1 << 21
 /// `first` without an argument
 pub const ALONE: u32 = 1 << 22
+/// the left side of a `=`
+pub const MAKE: u32 = 1 << 23
 
 /// One operator with its arguments. 0 is no expression, and the expression `.` when it is all there is.
 @derive(Copy)

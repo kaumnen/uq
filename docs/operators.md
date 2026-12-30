@@ -23,7 +23,7 @@ users:
 | | |
 |---|---|
 | `.` | the node itself |
-| `.a.b` | the key `b` in `a` |
+| `.a.b` | the key `b` in `a`, `null` when it is not there |
 | `."a.b"`, `.["a.b"]` | a key with special characters |
 | `.a*` | all keys that start with `a` |
 | `.[0]`, `.[-1]` | the first and the last item |

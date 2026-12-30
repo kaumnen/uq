@@ -198,7 +198,7 @@ priv fn op_collect_object(mut e: Eval, c: Ctx) -> Ctx needs { World } fails { Ba
     if c.len == 0 {
         let text: yaml.Text = e.t.keep("{}")
         let id: u32 = e.t.add(yaml.Node { kind: .Map, tag: yaml.TAG_MAP, text: text })
-        return e.one(c.writing(), id)
+        return e.one(c.open(), id)
     }
     // the next child of each node
     let at: Vec<u32> = []
@@ -245,7 +245,7 @@ priv fn op_collect_object(mut e: Eval, c: Ctx) -> Ctx needs { World } fails { Ba
             out.push(id)
         }
     }
-    e.list(c.writing(), out)
+    e.list(c.open(), out)
 }
 
 // `=` and friends

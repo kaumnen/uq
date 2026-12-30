@@ -14,8 +14,10 @@ pub struct Ctx {
     pub vars: u32 = 0
     /// every pipe has its own copy of the variables
     pub vars_copy: u32 = 0
-    /// don't add what an expression looks for
+    /// don't give a null for keys that are not there
     pub readonly: bool = false
+    /// add what an expression looks for: this is the left side of a `=`
+    pub making: bool = false
     /// from `with_dtf`, empty for the usual one
     pub layout: yaml.Text = yaml.Text {}
 }
@@ -70,6 +72,10 @@ pub struct Eval {
     priv zones: Zones
     /// nodes that belong in two lists, see `share`
     priv shared: Vec<bool> = []
+    /// what an expression looked for and is not there
+    priv loose: Vec<Loose> = []
+    /// finds one by where it would be
+    priv loose_at: Map<u64, u64> = Map.new()
     /// a key of a map was a value before and had a key of its own
     priv keyed_keys: bool = false
     /// an alias in the map it stands for was resolved, copies of it may still point there
@@ -110,6 +116,8 @@ pub fn Eval.clear(mut e: Eval, keep: bool) {
     e.vars.truncate(1)
     e.slots.clear()
     e.shared.clear()
+    e.loose.clear()
+    e.loose_at = Map.new()
     e.keyed_keys = false
     e.hollow = false
     e.pointed.clear()
@@ -147,9 +155,14 @@ pub fn Eval.at(e: Eval, c: Ctx, i: u32) -> u32 { if i < c.len { e.pool[c.at + i]
 @inline
 pub fn Eval.gather(e: Eval, c: Ctx, mut to: Vec<u32>) { for i in 0..c.len { to.push(e.pool[c.at + i]) } }
 
-pub fn Ctx.reading(c: Ctx) -> Ctx { Ctx { readonly: true, ..c } }
+pub fn Ctx.reading(c: Ctx) -> Ctx { Ctx { readonly: true, making: false, ..c } }
 
-pub fn Ctx.writing(c: Ctx) -> Ctx { Ctx { readonly: false, ..c } }
+pub fn Ctx.writing(c: Ctx) -> Ctx { Ctx { readonly: false, making: true, ..c } }
+
+pub fn Ctx.adds(c: Ctx) -> bool { c.making || READING_ADDS }
+
+/// For something new.
+pub fn Ctx.open(c: Ctx) -> Ctx { Ctx { readonly: false, making: false, ..c } }
 
 /// `eval-all`: all nodes are whole documents, operators see them at once.
 pub fn Eval.is_together(e: Eval, c: Ctx) -> bool {

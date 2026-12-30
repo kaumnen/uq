@@ -143,6 +143,23 @@ test "a key that was a value still has its key" {
     }
 }
 
+test "reading adds nothing" {
+    provide { Sealed } {
+        assert answer(".a.x.b, .c[3], .", "a: {b: 1}\nc: [1]\n") == "null\nnull\na: {b: 1}\nc: [1]\n"
+        assert answer("{\"r\": .x, \"k\": keys}", "a: 1\n") == "r: null\nk:\n  - a\n"
+        assert answer("select(.c[3] == null and .n[\"x\"] == null)", "c: [1]\nn: null\n") == "c: [1]\nn: null\n"
+        assert answer(".n[], .", "n: null\n") == "n: null\n"
+        assert answer("del(.c[3], .n[1])", "c: [1]\nn: null\n") == "c: [1]\nn: null\n"
+        assert answer("(.x[1] | length | del(.)), .", "a: 1\n") == "0\na: 1\n"
+        assert answer(".x.b | path", "a: 1\n") == "- x\n- b\n"
+        // the place is there as soon as it gets something
+        assert answer("with(.x.b; . = 2)", "a: 1\n") == "a: 1\nx:\n  b: 2\n"
+        assert answer(".c[1], (.c[3] = 4)", "c: [1]\n") == "null\nc: [1, null, null, 4]\n"
+        assert answer(".x, (.x = 4), .x", "a: 1\n") == "4\na: 1\nx: 4\n4\n"
+        assert answer(".x.x, (.x = 4)", "a: 1\n") == "null\na: 1\nx: 4\n"
+    }
+}
+
 test "a map tagged as null in a merge" {
     provide { Sealed } {
         assert answer(". tag=\"!!null\" | {\"b\": 1} * {\"a\": .}", "x: 1\n") == "unsupported"

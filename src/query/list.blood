@@ -86,7 +86,15 @@ priv fn map_one(mut e: Eval, c: Ctx, id: u32, x: Exp) -> u32 needs { World } fai
     let from: u64 = e.pool.len()
     e.splat(id, 0)?
     let all: Ctx = e.since(c, from)
-    if all.len == 0 && x.op == Op.Map { return e.twin(id) }
+    if all.len == 0 && x.op == Op.Map {
+        let at: u32 = e.unalias(id)?
+        if !e.is_null(at) || e.first(at) != 0 { return e.twin(id) }
+        // null counts as an empty list
+        let list: u32 = e.twin(at)
+        e.t.nodes[list].kind = .Seq
+        e.t.nodes[list].tag = 0
+        return list
+    }
     let r: Ctx = if x.op == Op.Map { run(mut e, all, x.rhs)? } else { op_select(mut e, all, x)? }
     let new: u32 = e.collect(r)
     e.t.nodes[new].style = e.t.nodes[id].style
@@ -97,7 +105,7 @@ priv fn map_values(mut e: Eval, c: Ctx, x: Exp) needs { World } fails { Bad, Uns
     for i in 0..c.len {
         let id: u32 = e.pool[c.at + i]
         let from: u64 = e.pool.len()
-        e.splat(id, 0)?
+        e.splat(id, MAKE)?
         let n: u64 = e.pool.len() - from
         // all of them first, so that every one sees the old values
         let new: Vec<u32> = []

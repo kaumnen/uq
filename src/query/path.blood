@@ -32,6 +32,10 @@ priv fn op_path(mut e: Eval, c: Ctx, x: Exp) -> Ctx fails { Bad, Unsupported } {
 pub fn Eval.traverse(mut e: Eval, c: Ctx, id: u32, s: Step, flags: u32) fails { Bad, Unsupported } {
     let at: u32 = e.unalias(id)?
     if e.is_null(at) && !c.readonly && !e.text(s.text).eq("[]") {
+        if !c.adds() && e.first(at) == 0 {
+            if s.is_int { e.item(at, s.num, false)? } else if flags & NO_CREATE == 0 { e.give_loose(at, s.text, flags) }
+            return
+        }
         e.touch(at)?
         if !s.is_int && e.children(at).len() % 2 != 0 { e.half = true }
         // it was added on the way here, now it is known what it has to be
@@ -42,16 +46,22 @@ pub fn Eval.traverse(mut e: Eval, c: Ctx, id: u32, s: Step, flags: u32) fails { 
         .Map => {
             let want: yaml.Text = if s.is_int { e.int_text(s.num) } else { s.text }
             if e.lookup(at, want, flags)? || c.readonly || flags & NO_CREATE != 0 { return }
-            let tag: u16 = if e.text(want).eq("<<") { yaml.TAG_MERGE } else { yaml.TAG_STR }
-            let key: u32 = e.t.add(yaml.Node { text: want, tag: tag })
+            if !c.adds() { e.give_loose(at, want, flags); return }
+            if e.take_loose(at, want, flags)? { return }
+            let key: u32 = e.new_key(want)
             e.create(at, key, flags)?
         }
         .Seq => {
-            if s.is_int { e.item(at, s.num)?; return }
-            e.item_at(at, s.text, flags)?
+            if s.is_int { e.item(at, s.num, c.adds())?; return }
+            e.item_at(at, s.text, flags, c.adds())?
         }
         _ => {}
     }
+}
+
+pub fn Eval.new_key(mut e: Eval, text: yaml.Text) -> u32 {
+    let tag: u16 = if e.text(text).eq("<<") { yaml.TAG_MERGE } else { yaml.TAG_STR }
+    e.t.add(yaml.Node { text: text, tag: tag })
 }
 
 /// Adds a null under `key`.
@@ -201,18 +211,14 @@ priv fn Eval.slot(e: Eval, id: u32) -> u64 {
 
 // Sequences.
 
-/// Item `index`, from the end when negative. Fills up with nulls to get there.
-priv fn Eval.item(mut e: Eval, seq: u32, index: i64) fails { Bad, Unsupported } {
+/// Item `index`, from the end when negative. With `making` it fills up with nulls to get there.
+priv fn Eval.item(mut e: Eval, seq: u32, index: i64, making: bool) fails { Bad, Unsupported } {
     let w: Tail = e.tail(seq)
     if index >= w.count.to_i64() {
-        e.touch(seq)?
         if index > 50_000_000 { fail Unsupported { what: "an index this big" } }
-        if w.count == 0 { e.t.nodes[seq].style = 0 }
-        let null: yaml.Text = e.null
-        while index >= w.count.to_i64() {
-            let id: u32 = e.t.add(yaml.Node { text: null, tag: yaml.TAG_NULL })
-            e.link_item(mut w, id)
-        }
+        if !making { let id: u32 = e.loose_item(seq, index); e.pool.push(id); return }
+        e.touch(seq)?
+        e.fill(mut w, index)
     }
     let n: i64 = if index < 0 { index + w.count.to_i64() } else { index }
     if n < 0 { fail Bad { msg: "index [$index] out of range, array size is ${w.count}" } }
@@ -221,17 +227,32 @@ priv fn Eval.item(mut e: Eval, seq: u32, index: i64) fails { Bad, Unsupported } 
     e.pool.push(k)
 }
 
-priv fn Eval.item_at(mut e: Eval, seq: u32, index: yaml.Text, flags: u32) fails { Bad, Unsupported } {
-    if parse_int(e.text(index)) is .Some(n) { e.item(seq, n)?; return }
+/// Adds items up to `index`.
+pub fn Eval.fill(mut e: Eval, mut w: Tail, index: i64) {
+    if w.count == 0 { e.t.nodes[w.parent].style = 0 }
+    while index >= w.count.to_i64() {
+        let old: Option<u64> = e.find_loose(w.parent, w.count.to_i64(), yaml.Text {})
+        let id: u32 = if old is .Some(i) { e.loose[i].hangs = true; e.loose[i].val } else { e.new_null() }
+        e.link_item(mut w, id)
+    }
+}
+
+priv fn Eval.item_at(mut e: Eval, seq: u32, index: yaml.Text, flags: u32, making: bool) fails { Bad, Unsupported } {
+    if parse_int(e.text(index)) is .Some(n) { e.item(seq, n, making)?; return }
     if flags & OPTIONAL != 0 { return }
     let name: str = std.text.from_utf8_lossy(e.text(index))
     fail Bad { msg: "cannot index array with '$name'" }
 }
 
-/// Adds all children of `id` to the pool, for a map the values.
+/// Adds all children of `id` to the pool, for a map the values. With `MAKE` a null becomes a list.
 pub fn Eval.splat(mut e: Eval, id: u32, flags: u32) fails { Bad, Unsupported } {
     let at: u32 = e.unalias(id)?
-    if e.is_null(at) { e.touch(at)?; e.t.nodes[at].tag = 0; e.t.nodes[at].kind = .Seq }
+    if e.is_null(at) {
+        if flags & MAKE == 0 && !READING_ADDS && e.first(at) == 0 { return }
+        e.touch(at)?
+        e.t.nodes[at].tag = 0
+        e.t.nodes[at].kind = .Seq
+    }
     if e.kind(at) is .Map {
         let from: u64 = e.pool.len()
         e.gather_map(from, at, yaml.Text {}, .All, flags, 0)?
@@ -244,19 +265,25 @@ pub fn Eval.splat(mut e: Eval, id: u32, flags: u32) fails { Bad, Unsupported } {
 /// Needs at least one index.
 priv fn Eval.by_indices(mut e: Eval, c: Ctx, id: u32, indices: Vec<u32>, flags: u32) fails { Bad, Unsupported } {
     let at: u32 = e.unalias(id)?
+    let kind: yaml.Kind = e.kind(at)
     if e.is_null(at) {
-        e.touch(at)?
-        e.t.nodes[at].tag = 0
-        e.t.nodes[at].kind = if e.tag(indices[0]) == yaml.TAG_INT { .Seq } else { .Map }
+        // what it would have to be
+        kind = if e.tag(indices[0]) == yaml.TAG_INT { .Seq } else { .Map }
+        if c.adds() || e.first(at) != 0 {
+            e.touch(at)?
+            e.t.nodes[at].tag = 0
+            e.t.nodes[at].kind = kind
+        }
     }
-    let map: bool = e.kind(at) is .Map
-    if !map && !(e.kind(at) is .Seq) { return }
+    let map: bool = kind is .Map
+    if !map && !(kind is .Seq) { return }
     for i in 0..indices.len() {
         let want: yaml.Text = e.t.nodes[indices[i]].text
-        if !map { e.item_at(at, want, flags)?; continue }
+        if !map { e.item_at(at, want, flags, c.adds())?; continue }
         if e.lookup(at, want, flags)? || c.readonly || flags & NO_CREATE != 0 { continue }
+        if c.adds() && e.take_loose(at, want, flags)? { continue }
         let key: u32 = e.copy_deep(indices[i])
-        e.create(at, key, flags)?
+        if c.adds() { e.create(at, key, flags)? } else { e.give_loose_key(at, key, flags) }
     }
 }
 
@@ -272,7 +299,7 @@ priv fn op_index(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad
     let from: u64 = e.pool.len()
     for i in 0..l.len {
         let id: u32 = e.pool[l.at + i]
-        if indices.len() == 0 { e.splat(id, x.flags)? } else { e.by_indices(l, id, indices, x.flags)? }
+        if indices.len() == 0 { e.splat(id, if l.adds() { x.flags | MAKE } else { x.flags })? } else { e.by_indices(l, id, indices, x.flags)? }
     }
     e.since(c, from)
 }
