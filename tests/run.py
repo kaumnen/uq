@@ -96,6 +96,29 @@ def short_pair(expr):
     return SHORT_PAIR.search(re.sub(r'"(?:\\.|[^"\\])*"', '""', expr))
 
 
+def mended(run, read, text=False):
+    """Whether uq prints yaml in another way because what yq prints can't be read again or has other data. `run` gives what yq or
+    uq print with more flags, `read` what yq reads in a text as json, both None when that fails. With `text` the results have yaml
+    in a text, and `run("json", ...)` is yq with json there"""
+    # each result ends with a 0, and text has its quotes
+    flags, as_json = ["-0", "-N", "-C=false", "-r=false", "-e=false"], ["-o=json", "-I=0"]
+    if text:
+        outputs = [run(who, *flags, *as_json) for who in ("json", "yq", "uq")]
+    else:
+        outputs = [run("yq", *flags, *as_json), run("yq", *flags), run("uq", *flags)]
+    if None in outputs:
+        return False
+    data, theirs, ours = ([x.strip() for x in s.split("\0")] for s in outputs)
+    if theirs == ours or not len(data) == len(theirs) == len(ours):
+        return False
+
+    def value(s):
+        s = json.loads(s) if text and s.startswith('"') else s
+        return (read(s) or "").strip()
+
+    return all(a == b or value(a) != (value(d) if text else d) == value(b) for d, a, b in zip(data, theirs, ours))
+
+
 def verdict(case, code, stdout):
     if code == UNSUPPORTED:
         return "unsupported"

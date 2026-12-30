@@ -5,7 +5,7 @@ Without files it mutates the documents from cases.jsonl, with files it mutates p
 import collections, json, os, random, subprocess, sys, tempfile, textwrap, time
 from concurrent.futures import ThreadPoolExecutor
 import fetch
-from run import HERE, UNSUPPORTED, alike
+from run import HERE, UNSUPPORTED, alike, mended
 
 COMMENTS = ["# one\n", "# two\n\n", "\n# three\n", "  # four\n", " # five", "#six\n", "    # seven\n", "- # eight\n", "\n\n", "# a\n# b\n"]
 TOKENS = ['"', "'", "[", "]", "{", "}", ": ", ":", "- ", "-", "\n", "\n\n", "  ", " ", "&a ", "*a", "*a : ", "|\n", ">\n", "|2-\n",
@@ -56,6 +56,11 @@ def execute(binary, args, text):
     return r.returncode, r.stdout, r.stderr
 
 
+def output(binary, args, text, wanted=0):
+    code, out, _ = execute(binary, args, text)
+    return out.decode("utf-8", "replace") if code == wanted else None
+
+
 def compare(binary, job, seconds, seed, alike=alike, for_yq=lambda args, text: text, only_uq=lambda error: False):
     """Runs what `job(rnd)` makes, arguments and input, with both until the time is up. `for_yq` is the input yq gets, `only_uq`
     knows the errors of yq for what only uq can do."""
@@ -66,6 +71,13 @@ def compare(binary, job, seconds, seed, alike=alike, for_yq=lambda args, text: t
         args, text = job
         return args, text, execute(yq, args, for_yq(args, text)), execute(uq, args, text)
 
+    def is_mended(args, text, code):
+        # what comes before an error counts too
+        def run(who, *flags):
+            return output(uq, [*args[:-1], *flags, args[-1]], text, code) if who == "uq" else output(yq, [*args[:-1], *flags, args[-1]], for_yq(args, text), code)
+
+        return mended(run, lambda text: output(yq, ["-o=json", "-I=0", "."], text))
+
     end = time.time() + seconds
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         while time.time() < end and len(wrong) < 10:
@@ -73,7 +85,7 @@ def compare(binary, job, seconds, seed, alike=alike, for_yq=lambda args, text: t
                 kind = "same" if want[:2] == got[:2] else "unsupported" if got[0] == UNSUPPORTED else "wrong"
                 if kind == "wrong" and want[0] == got[0]:
                     texts = [x[1].decode("utf-8", "replace") for x in (want, got)]
-                    kind = "different on purpose" if alike(*texts, " ".join(args), text) else kind
+                    kind = "different on purpose" if alike(*texts, " ".join(args), text) or is_mended(args, text, want[0]) else kind
                 if kind == "wrong" and got[0] in (0, want[0]) and only_uq(want[2].decode("utf-8", "replace")):
                     kind = "different on purpose"
                 count[kind] += 1

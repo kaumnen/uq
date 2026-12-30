@@ -35,7 +35,7 @@ db:
 
 ## YAML
 
-Comments, anchors, quotes and the order of keys stay as they are. In what uq prints, the indentation is the same everywhere, `-I` sets how wide it is and `-c` doesn't indent lists below their key. `-P` prints everything in the usual block style.
+Comments, anchors, quotes and the order of keys stay as they are. A comment only moves when the file couldn't be read any more with it, like one behind a key that gets `{}` or a tag now: it goes above the key or behind the value. In what uq prints, the indentation is the same everywhere, `-I` sets how wide it is and `-c` doesn't indent lists below their key. `-P` prints everything in the usual block style.
 
 New text gets quotes when a parser could take it for something else. That includes `no`, `on` and `22:22`, which are booleans and numbers for older ones.
 
@@ -54,7 +54,7 @@ db:
 
 ### Editing a file
 
-`-i` changes only the lines it has to. Spaces, empty lines, comments and the way lists are indented stay as they are everywhere else, and new lines take the indentation of the file. Windows line breaks stay too. When you put a block with comments inside of `{}` or `[]`, these become a block too, so the comments have a place.
+`-i` changes only the lines it has to. Spaces, empty lines, comments and the way lists are indented stay as they are everywhere else, and new lines take the indentation of the file. Windows line breaks stay too. When you put a block with comments inside of `{}` or `[]`, these become a block too, so the comments have a place. That is the same in what uq prints without `-i`.
 
 ```yaml values.yaml
 replicas:   1

@@ -6,15 +6,23 @@ pub struct Look {
     pub indent: u32 = 2
     /// `- ` counts as indentation
     pub compact: bool = false
+    /// a comment below a block comes right after it and doesn't wait for the next node
+    pub early: bool = false
 }
 
 /// Prints one node and all below it, but not its foot comment, the caller prints that one.
 /// Leaves `out` as it was when it fails.
 pub fn emit(t: Tree, src: [u8], root: u32, look: Look, mut out: std.bytes.Bytes) fails { uq.Bad } {
+    let _: bool = emit_checked(t, src, root, look, mut out)?
+}
+
+/// `emit` that gives false when the text can't be read again or has other data: comments and tags can do that.
+pub fn emit_checked(t: Tree, src: [u8], root: u32, look: Look, mut out: std.bytes.Bytes) -> bool fails { uq.Bad } {
     let from: u64 = out.len()
     let p: Printer = Printer {
         step: std.num.min(std.num.max(look.indent, 2), 9).to_i64(),
         compact: look.compact,
+        early: look.early,
         line: from,
         stack: [PrintLevel {}],
     }
@@ -24,6 +32,7 @@ pub fn emit(t: Tree, src: [u8], root: u32, look: Look, mut out: std.bytes.Bytes)
             fail uq.Bad { msg }
         }
     }
+    !p.broken
 }
 
 /// Where we are in a collection.
@@ -68,6 +77,11 @@ priv struct Printer {
     priv indent: i64 = -1
     /// flow collections around us
     priv flow: u32 = 0
+    /// indentation of the block around them
+    priv block: i64 = -1
+    /// see `emit_checked`
+    priv broken: bool = false
+    priv early: bool = false
     /// the last character was a space, or a line starts
     priv spaced: bool = true
     /// nothing but indentation and `-`, `?`, `:` on this line
@@ -261,12 +275,19 @@ priv fn Printer.node(mut p: Printer, t: Tree, src: [u8], id: u32, mut out: std.b
         return
     }
     check_anchor(t, src, p.anchor)?
-    let usual: u16 = if n.kind is .Map { TAG_MAP } else { TAG_SEQ }
-    if n.style & TAGGED != 0 || n.tag != usual { p.tag = n.tag }
+    if shows_tag(n) { p.tag = n.tag }
+    // null when it is read again
+    if n.tag == TAG_NULL && n.style & TAGGED == 0 { p.broken = true }
     p.place_node(t, src, n, "", mut out)
     let next: u32 = if is_hollow(t, n) { 0 } else { n.child }
     let flow: bool = p.flow > 0 || n.style & FLOW != 0 || next == 0
     p.stack.push(PrintLevel { node: id, next, flow, no_foot, place: if n.kind is .Map { .Key } else { .Items } })
+}
+
+/// Is the tag of a map or list printed?
+@inline
+pub fn shows_tag(n: Node) -> bool {
+    n.style & TAGGED != 0 || n.tag != TAG_AUTO && n.tag != (if n.kind is .Map { TAG_MAP } else { TAG_SEQ })
 }
 
 /// Text that is not utf-8 goes out as base64.
@@ -372,6 +393,7 @@ priv fn Printer.place_node(mut p: Printer, t: Tree, src: [u8], n: Node, v: [u8],
             p.lead('-', mut out)
             p.in_map = false
             p.content(t, src, n, v, false, mut out)
+            if (p.trail.len > 0 || p.foot.len > 0) && opens_flow(t, n) { p.broken = true }
             p.after_node(t, src, mut out)
         }
         .Key => {
@@ -400,16 +422,32 @@ priv fn Printer.place_node(mut p: Printer, t: Tree, src: [u8], n: Node, v: [u8],
             }
             p.stack[top].place = .Key
             if f.flow {
+                // the `:` has to be further right than the block around it
+                if (out.len() - p.line).to_i64() <= p.block + 1 { p.broken = true }
                 p.stack[top].comma = p.waiting()
             } else if p.key_trail.len > 0 {
                 p.give_key_trail(t, src, n, mut out)
             }
             p.in_map = true
             p.content(t, src, n, v, false, mut out)
-            if f.flow && p.waiting() { p.sign(',', false, mut out) }
+            if f.flow && p.waiting() { p.early_comma(n, mut out) }
+            else if p.foot.len > 0 && opens_flow(t, n) { p.broken = true }
             p.after_node(t, src, mut out)
         }
     }
+}
+
+/// Its bracket would be at the start of a line when a comment comes first.
+@cold
+priv fn opens_flow(t: Tree, n: Node) -> bool {
+    (n.kind is .Map || n.kind is .Seq) && (n.style & FLOW != 0 || is_hollow(t, n))
+}
+
+/// The comma goes in front of a comment.
+priv fn Printer.early_comma(mut p: Printer, n: Node, mut out: std.bytes.Bytes) {
+    // and in front of a map or list, they are not there yet
+    if n.kind is .Map || n.kind is .Seq { p.broken = true }
+    p.sign(',', false, mut out)
 }
 
 priv fn Printer.place_flow_item(mut p: Printer, t: Tree, src: [u8], n: Node, v: [u8], f: PrintLevel, top: u64, mut out: std.bytes.Bytes) {
@@ -419,7 +457,7 @@ priv fn Printer.place_flow_item(mut p: Printer, t: Tree, src: [u8], n: Node, v: 
     p.stack[top].comma = p.waiting()
     p.in_map = false
     p.content(t, src, n, v, false, mut out)
-    if p.waiting() { p.sign(',', false, mut out) }
+    if p.waiting() { p.early_comma(n, mut out) }
     p.after_node(t, src, mut out)
 }
 
@@ -431,6 +469,8 @@ priv fn Printer.give_key_trail(mut p: Printer, t: Tree, src: [u8], n: Node, mut 
             p.key_trail = Text {}
         }
     } else if !(n.kind is .Alias) && n.style & FLOW == 0 {
+        // only a block can be on the next line, but no anchor, tag or `{}`
+        if p.anchor.len > 0 || p.tag != TAG_AUTO || is_hollow(t, n) { p.broken = true }
         let own: Text = p.trail
         p.trail = p.key_trail
         p.line_comment(t, src, false, mut out)
@@ -450,6 +490,7 @@ priv fn Printer.open(mut p: Printer, top: u64, mut out: std.bytes.Bytes) {
     if f.flow {
         p.sign(if f.place is .Items { '[' } else { '{' }, true, mut out)
         p.spaced = true
+        if p.flow == 0 { p.block = p.indent }
         p.deeper(true, in_items, false)
         p.flow += 1
     } else {
@@ -471,7 +512,10 @@ priv fn Printer.close(mut p: Printer, t: Tree, src: [u8], ended: PrintLevel, mut
     let is_seq: bool = ended.place is .Items
     if ended.flow || !is_seq { p.head_comment(t, src, mut out) }
     p.indent = p.stack[top].outer.to_i64()
-    if !ended.flow { return }
+    if !ended.flow {
+        if p.early { p.foot_comment(t, src, mut out) }
+        return
+    }
     p.flow -= 1
     if is_seq && out.len() == p.line { p.go_to_indent(mut out) }
     p.sign(if is_seq { ']' } else { '}' }, false, mut out)

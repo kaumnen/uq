@@ -82,7 +82,7 @@ priv fn Eval.write_ini(mut e: Eval, id: u32, mut out: std.bytes.Bytes) fails { B
     }
 }
 
-pub fn Eval.write_yaml(e: Eval, id: u32, how: How, mut out: std.bytes.Bytes) fails { Bad } {
+pub fn Eval.write_yaml(mut e: Eval, id: u32, how: How, mut out: std.bytes.Bytes) fails { Bad } {
     let lead: [u8] = e.text(e.origin(id).lead)
     put_lead(mut out, lead, how.no_doc, how.colors)
     if e.kind(id) is .Scalar && how.unwrap {
@@ -92,9 +92,26 @@ pub fn Eval.write_yaml(e: Eval, id: u32, how: How, mut out: std.bytes.Bytes) fai
         return
     }
     let from: u64 = out.len()
-    yaml.emit(e.t, e.src.view_of(), id, how.look, mut out)?
+    if !yaml.emit_checked(e.t, e.src.view_of(), id, how.look, mut out)? { e.write_again(id, how.look, from, mut out)? }
     put_lead(mut out, e.text(e.t.extra(id).foot), how.no_doc, how.colors)
     if how.colors { add_colors(mut out, from, how.format) }
+}
+
+/// The text from `from` on can't be read again or has other data, prints it so that it is right.
+@cold
+priv fn Eval.write_again(mut e: Eval, id: u32, look: yaml.Look, from: u64, mut out: std.bytes.Bytes) fails { Bad } {
+    let size: yaml.Size = e.t.size()
+    let early: yaml.Look = yaml.Look { indent: look.indent, compact: look.compact, early: true }
+    // other results can have the same nodes
+    let new: u32 = e.copy_deep(id)
+    e.fix_tags(new)
+    for all in [false, true] {
+        e.open_flows(new, all)
+        e.lift_notes(new)
+        out.truncate(from)
+        if yaml.emit_checked(e.t, e.src.view_of(), new, early, mut out)? { break }
+    }
+    e.t.cut(size)
 }
 
 priv fn add_colors(mut out: std.bytes.Bytes, from: u64, format: Format, value: bool = false) {

@@ -285,7 +285,7 @@ priv fn Eval.lift_notes_in(mut e: Eval, id: u32, inside: bool) {
             if v != k { e.lift_note(k, k) }
         } else if e.first(v) != 0 && !(e.kind(v) is .Alias) && e.t.nodes[v].style & yaml.FLOW == 0 {
             e.lift_note(v, k)
-            if v != k && e.t.nodes[v].extra != 0 && e.t.extra(v).anchor.len > 0 { e.lift_note(k, k) }
+            if v != k && (e.t.nodes[v].extra != 0 && e.t.extra(v).anchor.len > 0 || yaml.shows_tag(e.t.nodes[v])) { e.lift_note(k, k) }
         }
         if !(e.kind(v) is .Scalar) { e.lift_notes_in(v, flow) }
         k = e.next(v)

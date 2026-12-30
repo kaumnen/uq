@@ -5,7 +5,7 @@ OP_FILTER is a comma list like map,|=,style=,index. Every expression then has at
 import collections, functools, json, os, random, re, shlex, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import adds, fetch
-from run import HERE, UNSUPPORTED, argv, execute, short_pair, verdict
+from run import HERE, UNSUPPORTED, argv, execute, mended, short_pair, verdict
 
 TIMEOUT = 4
 ENV = {"NAME": "cat", "NUM": "3", "MAP": "{a: 1, b: [x]}"}
@@ -648,6 +648,14 @@ def render(tree):
     return texts[0] + "".join(render(h) + text for h, text in zip(holes, texts[1:]))
 
 
+def only_text(tree, to):
+    """the same expression with `to` where it makes a text with yaml, and without what is around that in a string"""
+    texts, holes = tree
+    if texts[0].startswith('"') and texts[0].endswith("\\("):
+        return ["(", *[f" | {to}) + ("] * (len(holes) - 1), f" | {to})"], [h if render(h) else leaf(".") for h in holes]
+    return [re.sub(r"\bto_?yaml(\(\d+\))?|@yaml\b", to, text, flags=re.I) for text in texts], [only_text(h, to) for h in holes]
+
+
 def quote(s):
     for old, new in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("\t", "\\t"), ("\r", "\\r")):
         s = s.replace(old, new)
@@ -953,13 +961,8 @@ def size(case):
     return len(render(case.tree).replace('"a"', ".")) + sum(map(len, [*case.flags, case.doc, case.doc2]))
 
 
-def fine_when_reading_adds(row, want):
-    """in yq looking for `.a.b` adds it, in uq only an assignment does"""
-    return verdict({**row, "exit": want[0], "stdout": want[1]}, *execute(adds.binary(), row, HERE, TIMEOUT)[:2]) in ("same", "different on purpose")
-
-
 def check(yq, uq, case, timeout=TIMEOUT):
-    row = recorded(case)
+    row, tree = recorded(case), case.tree
     got = execute(uq, row, HERE, timeout)
     if got[0] == UNSUPPORTED:
         return "unsupported", None, got
@@ -977,7 +980,34 @@ def check(yq, uq, case, timeout=TIMEOUT):
     all_keys = BUILDS_MAP.search(row["expr"]) and ODD_KEY.search(everything)
     longer = LONGER_TEXT.search(row["expr"]) and HAS_YES.search(everything) or SAME_NUMBER.search(row["expr"]) and HAS_LONG.search(everything)
     infinite = READ_AGAIN.search(row["expr"]) and re.search(r"[+-]Inf|NaN", want[1])
-    return "different on purpose" if kind == "wrong" and (all_keys or infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"]) or on_purpose(row["expr"]) or fine_when_reading_adds(row, want)) else kind, want, got
+
+    def is_mended(binary, code):
+        # what comes before an error counts too
+        if code != want[0]:
+            return False
+
+        def run(who, *flags, text=False, case=row):
+            case = {**case, "flags": " ".join([case["flags"], *flags])}
+            if text:
+                case["expr"] = render(only_text(tree, "to_json(0)" if who == "json" else "to_yaml"))
+            code, out, _ = execute(binary if who == "uq" else yq, case, HERE, TIMEOUT)
+            return out if code == want[0] else None
+
+        def read(text):
+            code, out, _ = execute(yq, {"flags": "-o=json -I=0", "expr": ".", "doc": text}, HERE, TIMEOUT)
+            return None if code else out
+
+        return mended(run, read) or mended(functools.partial(run, text=True), read, text=True)
+
+    def fine_when_reading_adds():
+        """in yq looking for `.a.b` adds it, in uq only an assignment does"""
+        there = execute(adds.binary(), row, HERE, TIMEOUT)
+        return verdict({**row, "exit": want[0], "stdout": want[1]}, *there[:2]) != "wrong" or is_mended(adds.binary(), there[0])
+
+    if kind == "wrong" and (all_keys or infinite or longer or sorted_twice or lost_row or no_text or merged or fixed or LONG_NUMBER.search(row["expr"])
+                            or on_purpose(row["expr"]) or is_mended(uq, got[0]) or fine_when_reading_adds()):
+        kind = "different on purpose"
+    return kind, want, got
 
 
 def shrink(yq, uq, case, want, got):

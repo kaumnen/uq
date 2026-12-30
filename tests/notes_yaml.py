@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the comments of YAML files in other formats: notes_yaml.py BINARY [SECONDS] [SEED] [FORMAT...]
 
+First edits after which the comments or a tag would make the output unreadable at their usual place.
 Random files with comments above, behind and below keys and items. Each comment has to be there once in what uq makes of them, those
 above and behind a key next to it. The data has to be the same as without comments."""
 import collections, json, os, random, re, sys, time
@@ -10,6 +11,47 @@ from keep import run
 # the sign of a comment, and whether uq can read it back as the same data
 FORMATS = {"yaml": ("#", True), "kyaml": ("#", False), "toml": ("#", True), "jsonc": ("//", True), "lua": ("--", True), "hcl": ("#", False), "nt": ("#", False),
            "props": ("#", False), "xml": ("", False)}
+
+FLOW = "a:\n  l: # one\n    - 1\n  k: 2 # two\nb: {c: 0, d: 1}\n"
+BLOCK = "a:\n  l: # one\n    - 1\n  k: 2 # two\n"
+INSIDE = "{c: {\n    # one\n    l: [1], k: 2, # two\n}, d: 1}\n"
+# flags, expression, file, output
+EXAMPLES = [
+    ([], ".b.c = .a", FLOW, BLOCK + "b:\n  c:\n    l: # one\n      - 1\n    k: 2 # two\n  d: 1\n"),
+    ([], ".b.c = .a | .b", FLOW, INSIDE),
+    ([], ".b.c = .a | (.b, .a, .b)", FLOW, INSIDE + "l: # one\n  - 1\nk: 2 # two\n" + INSIDE),
+    ([], ".b.c = .a | .b", FLOW + "---\n" + FLOW, INSIDE + "---\n" + INSIDE),
+    (["-N"], ".b.c = .a | .b", FLOW + "---\n" + FLOW, INSIDE + INSIDE),
+    (["-I4"], ".b.c = .a | .b", FLOW, "{c: {\n        # one\n        l: [1], k: 2, # two\n}, d: 1}\n"),
+    (["-c"], ".b.c = .a | del(.a)", FLOW, "b:\n  c:\n    l: # one\n    - 1\n    k: 2 # two\n  d: 1\n"),
+    (["-P"], ".b.c = .a | .b", FLOW, "c:\n  l: # one\n    - 1\n  k: 2 # two\nd: 1\n"),
+    ([], ".b.c = .a | .b | to_yaml", FLOW, INSIDE + "\n"),
+    ([], ".b.c = .a | .b | @yaml", FLOW, INSIDE + "\n"),
+    # a line further left than the block around it
+    ([], ".", "a:\n  b:\n    c: {d: [1] # one\n      , e: 2}\n", "a:\n  b:\n    c: {\n      # one\n      d: [1], e: 2}\n"),
+    ([], ".", "a:\n  b: {d: [1] # one\n    , e: 2}\n", "a:\n  b: {d: [1] # one\n, e: 2}\n"),
+    # only a block can be below a comment
+    ([], '.a tag = "!t"', "a: # one\n  b: 1\n", "# one\na: !t\n  b: 1\n"),
+    ([], '.a anchor = "x"', "a: # one\n  b: 1\n", "# one\na: &x\n  b: 1\n"),
+    ([], ".a = {}", "a: # one\n  b: 1\n", "a: {} # one\n"),
+    ([], '.a[1] line_comment = "one"', "a:\n  - b: 1\n  - c: 1\n  - [2]\n", "a:\n  - b: 1\n  # one\n  - c: 1\n  - [2]\n"),
+    ([], '.a[0] foot_comment = "one"', "a:\n  - b: 1\n  - [2]\n", "a:\n  - b: 1\n  # one\n\n  - [2]\n"),
+    # it would be null
+    ([], ".a.b = .a", "a: {c: 1}\n", "a: {c: 1, b: {c: 1, b: {c: 1}}}\n"),
+]
+
+
+def examples(uq):
+    failed = 0
+    for flags, expr, text, want in EXAMPLES:
+        code, out, err = run(uq, [*flags, expr, "-"], text.encode())
+        colored = run(uq, [*flags, "-C", expr, "-"], text.encode())[1].decode()
+        # colors can bring empty lines
+        if code or out.decode() != want or re.sub(r"\x1b\[\d*m", "", colored).split() != want.split():
+            failed += 1
+            print(f"{' '.join(flags)} {expr} on {text!r}\n  want {want!r}\n  got  {out.decode()!r} {err.decode()}")
+    print(f"{len(EXAMPLES) - failed} of {len(EXAMPLES)} examples are right")
+    return failed
 
 
 class File:
@@ -93,6 +135,7 @@ def main():
         sys.exit(__doc__)
     uq, seconds, seed = os.path.abspath(sys.argv[1]), float((sys.argv[2:] or ["20"])[0]), int((sys.argv[3:] or ["1"])[0])
     names = sys.argv[4:] or list(FORMATS)
+    wrong = examples(uq)
     rnd, count, failed, end = random.Random(seed), 0, collections.Counter(), time.time() + seconds
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         while time.time() < end and sum(failed.values()) < 200:
@@ -108,7 +151,7 @@ def main():
                     if failed[found[0]] == 1:
                         print(found[1])
     print(f"seed {seed}: {count} files, {sum(failed.values())} wrong", dict(failed) or "")
-    sys.exit(1 if failed else 0)
+    sys.exit(1 if failed or wrong else 0)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 
 Random YAML with anchors, aliases and `<<`, and edits that remove anchors, give them other names or move them below their aliases.
 The file has to be readable afterwards, with the data that the expression made. When what uq prints can be read, -i has to write
-the same data, and it leaves files alone where nothing changes."""
+the same data, and it leaves files alone where nothing changes. Only an alias without its anchor makes a print unreadable."""
 import json, os, random, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,6 +15,7 @@ EDITS = ["del(P)", "del(P)", "del(P, P)", "sort_keys(.)", "sort_keys(..)", 'P an
          "del(.. | select(anchor == \"x0\"))", "(.. | select(tag == \"!!int\")) = 7", "del(P[0])", ".zz = [P, P]", "pick([\"b\", \"a\"])", "omit([\"a\"])"]
 # the edit put something else in the place of a merged map, or a map inside of itself
 NO_MAP = [b"can only use merge anchors", b"tagged as null", b"nodes this deep", b"merges itself"]
+NO_ANCHOR = [b"unknown anchor", b"contains itself", b"inside of its own anchor", *NO_MAP]
 
 
 class File:
@@ -144,6 +145,10 @@ def check(uq, job):
         return "no data", ""
     printed = run(uq, [SPEC, expr, "-"], text)[1]
     plain = docs(run(uq, [SPEC, "-o", "json", "-I0", "explode(.)", "-"], printed))
+    for one in run(uq, [SPEC, "-0", expr, "-"], text)[1].split(b"\0") if plain is None else []:
+        code, _, err = run(uq, [SPEC, "-o", "json", "."], one)
+        if code and not any(x in err for x in NO_ANCHOR):
+            return "wrong", f"print can't be read: {err!r}\n{one.decode()}"
     # an alias above its anchor is only resolved one step deep in memory, so twice, and also the other way round
     if got[1] == want or got[1] == docs(run(uq, [SPEC, "-o", "json", "-I0", f"explode(.) | ({expr})", "-"], text)):
         return "mended" if plain is None else "same", ""

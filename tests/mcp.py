@@ -206,6 +206,7 @@ def tools(s, root):
         ("query", dict(file="sub/noext", expression=".a", input_format="json"), "[\n  1,\n  2\n]\n"),
         ("query", dict(text="a,b\n1,2\n", input_format="csv", expression=".[0]"), "a: 1\nb: 2\n"),
         ("query", dict(file="inside.yaml", expression=".b"), "2\n"),
+        ("query", dict(text="a: # one\n  b: 1\n", expression=".a = {}"), "a: {} # one\n"),
         ("query", dict(file="app.yaml", expression='load("sub/data.json").a[0]'), "1\n"),
         ("query", dict(file="app.yaml", expression=f'load("{slashes}/sub/data.json").a[0]'), "1\n"),
         *([("query", dict(file=way, expression=".name"), "shop\n") for way in (app.upper(), app.lower(), f"{slashes}/app.yaml", "sub\\..\\app.yaml", app[2:])]
