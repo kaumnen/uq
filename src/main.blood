@@ -51,6 +51,8 @@ priv struct Work {
     priv p: Printer
     priv exp: u32 = 0
     priv docs: u64 = 0
+    /// how the first file is stored, `-i` keeps that
+    priv wide: Wide = .No
     /// the expression and the counter of `--split-exp`
     priv split: u32 = 0
     priv written: u64 = 0
@@ -229,6 +231,11 @@ priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
     needs { World, Posix, std.sys.Stdio } fails { Bad, Unsupported, std.sys.IoError } {
     // only the first lua file is read
     if o.input == Format.Lua && index > 0 { return }
+    // it has to be UTF-8, the official tests want an error
+    if o.input != Format.Nested {
+        if index == 0 { w.wide = wide_of(data.view_of()) }
+        data = as_utf8(move data)?
+    }
     if index == 0 && (w.keep.on || w.by_rows && o.input == Format.Nested) { w.keep.take_cr(mut data) }
     if o.front != "" && index == 0 {
         if std.bytes.starts_with(data.view_of(), b"\xef\xbb\xbf") { data = data.view_range(3, data.len()).to_vec() }
@@ -250,9 +257,6 @@ priv fn file(mut w: Work, move data: Vec<u8>, index: u64, o: Opts)
     let b: [u8] = w.e.src.view_range(from, end)
     let all: yaml.Text = yaml.Text { at: from.to_u32(), len: (end - from).to_u32() }
     let is_yaml: bool = o.input == Format.Yaml
-    if is_yaml && (std.bytes.starts_with(b, b"\xff\xfe") || std.bytes.starts_with(b, b"\xfe\xff")) {
-        fail Unsupported { what: "UTF-16 input" }
-    }
     // eval-all only does this for the first file
     let later: bool = o.together && index > 0
     let bare: bool = later || !is_yaml || !o.header
@@ -374,7 +378,9 @@ priv fn start(args: Vec<str>) needs { World, std.sys.Stdio, Posix, std.os.Libc }
     if w.e.lost.len() > 0 { std.sys.Stdio.eprintln("Warning: ${lost_text(w.e.lost)}") }
     if o.exit_status && !w.p.matched { fail Bad { msg: "no matches found" } }
     if !o.in_place { return }
-    save(o.files[0], new_text(mut w, o)?.view_of())?
+    let new: std.bytes.Bytes = new_text(mut w, o)?
+    if w.wide != Wide.No { new = to_wide(new.view_of(), w.wide)? }
+    save(o.files[0], new.view_of())?
 }
 
 /// So many of the names are shown.

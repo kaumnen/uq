@@ -1,0 +1,25 @@
+namespace uq
+
+priv fn wide_text(b: [u8]) -> str {
+    try { std.text.from_utf8_lossy(as_utf8(b.to_vec())?.view_of()) } catch { Bad { msg } => msg }
+}
+
+test "utf-16 to utf-8 and back" {
+    assert wide_text(b"\xff\xfea\x00\n\x00") == "a\n" && wide_text(b"\xfe\xff\x00a") == "a" && wide_text(b"\xff\xfe") == "" && wide_text(b"a") == "a"
+    // the first and last character of each length
+    let all: str = "a\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{1f600}\u{10ffff}\n"
+    for how in [Wide.Low, Wide.High] {
+        let b: std.bytes.Bytes = to_wide(all, how)?
+        assert wide_of(b.view_of()) == how && b.len() == 2 * 16 && wide_text(b.view_of()) == all
+    }
+    assert to_wide("\u{1f600}", .Low)?.view_of().eq(b"\xff\xfe\x3d\xd8\x00\xde") && to_wide("\u{161}", .High)?.view_of().eq(b"\xfe\xff\x01\x61")
+}
+
+test "broken utf-16" {
+    assert wide_text(b"\xff\xfea\x00b") == "invalid UTF-16 at byte 4"
+    // half of a pair, or the wrong half
+    assert wide_text(b"\xff\xfe\x3d\xd8") == "invalid UTF-16 at byte 2" && wide_text(b"\xff\xfe\x3d\xd8a\x00") == "invalid UTF-16 at byte 2"
+    assert wide_text(b"\xff\xfe\x00\xde\x00\xde") == "invalid UTF-16 at byte 2"
+    let bad: str = try { let _: std.bytes.Bytes = to_wide(b"\xff", .Low)?; "" } catch { Bad { msg } => msg }
+    assert bad == "the result can't be written as UTF-16"
+}

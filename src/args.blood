@@ -333,11 +333,12 @@ priv fn split_words(mut r: Raw) needs { std.sys.Fs } fails { Bad } {
 }
 
 priv fn read_expression(path: str) -> str needs { std.sys.Fs } fails { Bad } {
-    try { std.text.replace(std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of()), "\r\n", "\n") } catch {
+    try { std.text.replace(std.text.from_utf8_lossy(as_utf8(std.sys.Fs.read(path)?)?.view_of()), "\r\n", "\n") } catch {
         std.sys.IoError { kind, .. } => {
             let why: str = kind.message()
             fail Bad { msg: "open $path: $why" }
         }
+        _ => ?
     }
 }
 

@@ -40,6 +40,7 @@ jobs:
         run: |
           python3 tests/files.py ./uq
           sudo python3 tests/files.py ./uq
+          python3 tests/wide.py ./uq
       - name: let terraform, jq, xmllint, lua, java and others read what it writes
         run: |
           sudo apt-get update -q && sudo apt-get install -yq libxml2-utils lua5.4
@@ -111,6 +112,7 @@ jobs:
         run: |
           python3 tests/run.py ./uq.exe
           python3 tests/files.py ./uq.exe
+          python3 tests/wide.py ./uq.exe
           python3 tests/keep.py ./uq.exe 20 1
           python3 tests/keep_hcl.py ./uq.exe 20 1
           python3 tests/keep_ini.py ./uq.exe 20 1

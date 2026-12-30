@@ -297,6 +297,13 @@ def edits(s, root):
         failed, text = s.call("edit", file="app.yaml", expression='.name = "open"')
         check("edit of a file that is open somewhere else", not failed and get(app) == APP.replace("name: shop", "name: open"), text)
     put(app, APP)
+    wide = os.path.join(root, "wide.yaml")
+    with open(wide, "wb") as f:
+        f.write("a: žš # 1\nb: 2\n".encode("utf-16"))
+    failed, text = s.call("edit", file="wide.yaml", expression=".b = 3")
+    with open(wide, "rb") as f:
+        check("edit of a file in UTF-16", not failed and "-b: 2\n+b: 3\n" in text and f.read() == "a: žš # 1\nb: 3\n".encode("utf-16"), text)
+    os.remove(wide)
     check("no temporary files", not [f for _, _, files in os.walk(root) for f in files if "inplace" in f])
 
 

@@ -1,0 +1,78 @@
+/// Text in UTF-16, for example what Windows PowerShell 5 writes with `>`.
+namespace uq
+
+/// How a text is stored: the low or the high byte of every pair first, or as UTF-8.
+@derive(Copy, Eq)
+pub enum Wide { No, Low, High }
+
+/// What the first two bytes tell.
+pub fn wide_of(b: [u8]) -> Wide {
+    if std.bytes.starts_with(b, b"\xff\xfe") { .Low } else if std.bytes.starts_with(b, b"\xfe\xff") { .High } else { .No }
+}
+
+/// UTF-16 as UTF-8, without the mark at the start.
+pub fn from_wide(b: [u8], how: Wide) -> Vec<u8> fails { Bad } {
+    let out: Vec<u8> = Vec.with_capacity<u8>(b.len / 2 + b.len / 8)
+    let at: u64 = 2
+    while at < b.len {
+        let c: u32 = unit(b, at, how)
+        let from: u64 = at
+        at += 2
+        if c >= 0xd800 && c < 0xe000 {
+            let low: u32 = unit(b, at, how)
+            at += 2
+            c = if c < 0xdc00 && low >= 0xdc00 && low < 0xe000 { 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00) } else { NO_UNIT }
+        }
+        if c == NO_UNIT { fail Bad { msg: "invalid UTF-16 at byte $from" } }
+        if c < 0x80 { out.push(c.to_u8()); continue }
+        if c < 0x800 { out.push((0xc0 | c >> 6).to_u8()) } else {
+            if c < 0x10000 { out.push((0xe0 | c >> 12).to_u8()) } else {
+                out.push((0xf0 | c >> 18).to_u8())
+                out.push((0x80 | c >> 12 & 0x3f).to_u8())
+            }
+            out.push((0x80 | c >> 6 & 0x3f).to_u8())
+        }
+        out.push((0x80 | c & 0x3f).to_u8())
+    }
+    out
+}
+
+priv const NO_UNIT: u32 = 0xffff_ffff
+
+/// The two bytes at `at`, `NO_UNIT` when they are not there.
+priv fn unit(b: [u8], at: u64, how: Wide) -> u32 {
+    if at + 2 > b.len { return NO_UNIT }
+    let (x, y): (u32, u32) = (b[at].to_u32(), b[at + 1].to_u32())
+    if how == Wide.Low { y << 8 | x } else { x << 8 | y }
+}
+
+/// The other way round, with the mark.
+pub fn to_wide(b: [u8], how: Wide) -> std.bytes.Bytes fails { Bad } {
+    if !b.is_valid_utf8() { fail Bad { msg: "the result can't be written as UTF-16" } }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(b.len * 2 + 2)
+    put_unit(mut out, 0xfeff, how)
+    let at: u64 = 0
+    while at < b.len {
+        let c: u32 = b[at].to_u32()
+        let more: u64 = if c < 0x80 { 0 } else if c < 0xe0 { 1 } else if c < 0xf0 { 2 } else { 3 }
+        if more > 0 { c = c & (0x3f >> more.to_u32()) }
+        for i in 1..more + 1 { c = c << 6 | (b[at + i] & 0x3f).to_u32() }
+        at += more + 1
+        if c < 0x10000 { put_unit(mut out, c, how); continue }
+        put_unit(mut out, 0xd800 + ((c - 0x10000) >> 10), how)
+        put_unit(mut out, 0xdc00 + (c - 0x10000 & 0x3ff), how)
+    }
+    out
+}
+
+priv fn put_unit(mut out: std.bytes.Bytes, c: u32, how: Wide) {
+    let (low, high): (u8, u8) = ((c & 0xff).to_u8(), (c >> 8).to_u8())
+    out.push_byte(if how == Wide.Low { low } else { high })
+    out.push_byte(if how == Wide.Low { high } else { low })
+}
+
+/// What was read from a file, as UTF-8.
+pub fn as_utf8(move b: Vec<u8>) -> Vec<u8> fails { Bad } {
+    let how: Wide = wide_of(b.view_of())
+    if how == Wide.No { b } else { from_wide(b.view_of(), how)? }
+}

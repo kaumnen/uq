@@ -1,7 +1,8 @@
 /// Text that is not UTF-8.
 namespace uq.xml
 
-priv const UTF8_NAMES: str = "unicode-1-1-utf-8 unicode11utf8 unicode20utf8 utf-8 utf8 x-unicode20utf8"
+/// UTF-16 too: when its name can be read, the text is UTF-8 by now.
+priv const UTF8_NAMES: str = "unicode-1-1-utf-8 unicode11utf8 unicode20utf8 utf-8 utf8 x-unicode20utf8 utf-16 utf-16le utf-16be "
 
 /// Charsets with more than one byte for a character, uq can't read them.
 priv const WIDE_NAMES: str = """
@@ -9,7 +10,7 @@ priv const WIDE_NAMES: str = """
     iso-ir-149 korean ks_c_5601-1987 ks_c_5601-1989 ksc5601 ksc_5601 windows-949 gb18030 chinese csgb2312
     csiso58gb231280 gb2312 gb_2312 gb_2312-80 gbk iso-ir-58 x-gbk csiso2022jp iso-2022-jp csiso2022kr hz-gb-2312
     iso-2022-cn iso-2022-cn-ext iso-2022-kr replacement csshiftjis ms932 ms_kanji shift-jis shift_jis sjis windows-31j
-    x-sjis unicodefffe utf-16be csunicode iso-10646-ucs-2 ucs-2 unicode unicodefeff utf-16 utf-16le
+    x-sjis unicodefffe csunicode iso-10646-ucs-2 ucs-2 unicode unicodefeff
     """
 
 /// A line for each charset: its names, then what the bytes from 0x80 on stand for as numbers for `re_number`.

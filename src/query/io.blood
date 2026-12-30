@@ -63,7 +63,8 @@ priv fn op_load(mut e: Eval, c: Ctx, x: Exp) -> Ctx needs { World } fails { Bad,
 }
 
 priv fn read_path(path: [u8]) -> Vec<u8> needs { std.sys.Fs } fails { Bad } {
-    try { std.sys.Fs.read_os(std.path.OsPath.from_bytes(path))? } catch {
+    try { as_utf8(std.sys.Fs.read_os(std.path.OsPath.from_bytes(path))?)? } catch {
+        Bad { msg } => fail Bad { msg: "failed to load ${std.text.from_utf8_lossy(path)}: $msg" }
         std.sys.IoError { kind, .. } => {
             let shown: str = std.text.from_utf8_lossy(path)
             let why: str = kind.message()

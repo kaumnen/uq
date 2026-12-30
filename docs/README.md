@@ -35,7 +35,7 @@ uq '.a = \"x\"' file.yml
 uq ".a = \"x\"" file.yml
 ```
 
-With `>` Windows PowerShell 5 makes UTF-16 files, which uq can't read yet.
+With `>` Windows PowerShell 5 makes UTF-16 files. uq reads them in all formats but NestedText, prints UTF-8, and `-i` leaves them in UTF-16.
 
 ## Exit codes
 

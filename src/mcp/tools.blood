@@ -101,6 +101,8 @@ priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
     let expr: str = text_of(args, "expression") ?? ""
     if expr.trim() == "" { expr = "." }
     let found: Found = if text is .Some(t) { Found { place: "", data: std.bytes.of_str(t), id: std.sys.zero_stat() } } else { read_below(s.root, file)? }
+    let how: uq.Wide = if o.input == uq.Format.Nested { .No } else { uq.wide_of(found.data) }
+    if how != uq.Wide.No { found.data = uq.from_wide(found.data, how)? }
     let old: [u8] = found.data
     let r: Result = Result { text: std.bytes.Bytes.new() }
     provide { std.sys.Fs.Empty, Jail(s.root.clone()), std.sys.Env.Empty, std.sys.Process.Test, std.sys.Stdio.Null } {
@@ -118,7 +120,7 @@ priv fn perform(s: Server, tool: str, args: std.json.Value) -> Result
     if tool == "edit" {
         let new: std.bytes.Bytes = std.mem.replace(mut r.text, std.bytes.Bytes.new())
         if new.view_of().eq(old) { r.text.push_str("nothing changed"); return r }
-        write_below(s.root, found, new)?
+        write_below(s.root, found, if how == uq.Wide.No { new.view_of() } else { uq.to_wide(new.view_of(), how)?.view_of() })?
         let changes: std.bytes.Bytes = std.bytes.Bytes.new()
         let (gone, added): (u64, u64) = diff(old, new, mut changes)
         r.text.push_str("$file changed, lines removed: $gone, added: $added\n")
